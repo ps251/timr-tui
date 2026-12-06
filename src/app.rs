@@ -1,6 +1,7 @@
 use crate::{
     args::Args,
     common::{AppEditMode, AppTime, AppTimeFormat, ClockName, ClockTypeId, Content, Style, Toggle},
+    config::Settings,
     constants::{TABATA_MAX_ROUNDS, TABATA_PAUSE, TABATA_WORK, TICK_VALUE_MS},
     event::Event,
     events::{self, TuiEventHandler},
@@ -26,7 +27,6 @@ use time::OffsetDateTime;
 
 #[cfg(feature = "sound")]
 use crate::{args::SoundArg, sound::Sound};
-#[cfg(feature = "sound")]
 use std::path::PathBuf;
 
 use color_eyre::Result;
@@ -37,6 +37,8 @@ use ratatui::{
     widgets::{StatefulWidget, Widget},
 };
 
+use std::path::Path;
+use std::process::Stdio;
 use std::time::Duration;
 use tracing::{debug, error};
 
@@ -68,6 +70,8 @@ pub struct App {
     mode: Mode,
     notification: Toggle,
     countdown_reminder: Option<String>,
+    done_command: Option<PathBuf>,
+    done_command_toggle: Toggle,
     blink: Toggle,
     sound_toggle: Toggle,
     #[cfg(feature = "sound")]
@@ -91,6 +95,8 @@ pub struct AppArgs {
     pub with_decis: bool,
     pub notification: Toggle,
     pub countdown_reminder: Option<String>,
+    pub done_command: Option<PathBuf>,
+    pub done_command_toggle: Toggle,
     pub blink: Toggle,
     pub sound_toggle: Toggle,
     pub show_menu: bool,
@@ -119,6 +125,7 @@ pub struct AppArgs {
 pub struct FromAppArgs {
     pub args: Args,
     pub stg: AppStorage,
+    pub settings: Settings,
     pub app_tx: events::AppEventTx,
 }
 
@@ -126,7 +133,12 @@ pub struct FromAppArgs {
 /// and adding `AppEventTx`
 impl From<FromAppArgs> for App {
     fn from(args: FromAppArgs) -> Self {
-        let FromAppArgs { args, stg, app_tx } = args;
+        let FromAppArgs {
+            args,
+            stg,
+            settings,
+            app_tx,
+        } = args;
 
         let work_from_args = args.tabata.then_some(TABATA_WORK).or(args.work);
         let pause_from_args = args
@@ -192,6 +204,8 @@ impl From<FromAppArgs> for App {
             current_value_timer: stg.current_value_timer,
             event: args.event.unwrap_or(stg.event),
             countdown_reminder: args.reminder,
+            done_command: args.done_command.or(settings.done_command),
+            done_command_toggle: stg.done_command,
             app_tx,
             #[cfg(feature = "sound")]
             sound_toggle: args.sound.as_ref().map_or(stg.sound, SoundArg::toggle),
@@ -205,6 +219,31 @@ impl From<FromAppArgs> for App {
             },
             footer_toggle_app_time: stg.footer_app_time,
         })
+    }
+}
+
+/// Runs `program` in background with `reminder` as its only argument
+fn run_done_command(program: &Path, reminder: Option<&str>) {
+    let spawned = tokio::process::Command::new(program)
+        .args(reminder)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn();
+    let program = program.display().to_string();
+    match spawned {
+        Ok(mut child) => {
+            tokio::spawn(async move {
+                match child.wait().await {
+                    Ok(status) if !status.success() => {
+                        error!("done command {program} exited with {status}")
+                    }
+                    Err(err) => error!("done command {program} error: {err}"),
+                    Ok(_) => {}
+                }
+            });
+        }
+        Err(err) => error!("done command {program} failed to start: {err}"),
     }
 }
 
@@ -247,6 +286,8 @@ impl App {
             event,
             notification,
             countdown_reminder,
+            done_command,
+            done_command_toggle,
             blink,
             sound_toggle,
             app_tx,
@@ -263,6 +304,8 @@ impl App {
             mode: Mode::Running,
             notification,
             countdown_reminder,
+            done_command,
+            done_command_toggle,
             blink,
             sound_toggle,
             #[cfg(feature = "sound")]
@@ -416,6 +459,9 @@ impl App {
                 // toogle menu
                 KeyCode::Char('m') => app.footer.set_show_menu(!app.footer.get_show_menu()),
                 KeyCode::Char('d') => app.notification = !app.notification,
+                KeyCode::Char('t') if app.done_command.is_some() => {
+                    app.done_command_toggle = !app.done_command_toggle
+                }
                 #[cfg(feature = "sound")]
                 KeyCode::Char('s') => app.sound_toggle = !app.sound_toggle,
                 _ => {}
@@ -465,10 +511,8 @@ impl App {
                 events::AppEvent::ClockDone(type_id, name, description) => {
                     debug!("AppEvent::ClockDone");
 
-                    let reminder = match type_id {
-                        ClockTypeId::Countdown => app.countdown_reminder.as_deref(),
-                        _ => None,
-                    };
+                    let is_countdown = matches!(type_id, ClockTypeId::Countdown);
+                    let reminder = app.countdown_reminder.as_deref().filter(|_| is_countdown);
                     if app.notification == Toggle::On || reminder.is_some() {
                         let msg = match type_id {
                             ClockTypeId::Timer => {
@@ -488,6 +532,13 @@ impl App {
                             error!("on_done {name} error: {err}");
                         }
                     };
+
+                    if is_countdown
+                        && app.done_command_toggle == Toggle::On
+                        && let Some(program) = &app.done_command
+                    {
+                        run_done_command(program, reminder);
+                    }
 
                     #[cfg(feature = "sound")]
                     if app.sound_toggle == Toggle::On
@@ -657,6 +708,7 @@ impl App {
             notification: self.notification,
             blink: self.blink,
             sound: self.sound_toggle,
+            done_command: self.done_command_toggle,
             app_time_format: self.app_time_format,
             style: self.style,
             with_decis: self.with_decis,
@@ -746,6 +798,10 @@ impl StatefulWidget for AppWidget {
             sound: Some(state.sound_toggle),
             #[cfg(not(feature = "sound"))]
             sound: None,
+            done_command: state
+                .done_command
+                .is_some()
+                .then_some(state.done_command_toggle),
         }
         .render(v2, buf, &mut state.footer);
     }

@@ -100,6 +100,8 @@ Usage: timr-tui [OPTIONS]
 
 Options:
   -c, --countdown <COUNTDOWN>        Countdown time to start from. Formats: 'Yy Dd hh:mm:ss', 'Dd hh:mm:ss', 'Yy mm:ss', 'Dd mm:ss', 'Yy ss', 'Dd ss', 'hh:mm:ss', 'mm:ss', 'ss'. Examples: '1y 5d 10:30:00', '2d 4:00', '1d 10', '5:03'.
+      --reminder <REMINDER>          Reminder text for a desktop notification when the countdown is done. Shown even if notifications are disabled.
+      --done-command <DONE_COMMAND>  Program to run when the countdown is done. The reminder text is passed as its only argument. Overrides `done_command` of the config file.
   -w, --work <WORK>                  Work time to count down from. Formats: 'ss', 'mm:ss', 'hh:mm:ss'
   -p, --pause <PAUSE>                Pause duration. Single value (every round): '5:00'. Variable: 'regular,special[,every_n_rounds]' - special pause every N rounds, default every 4. Examples: '5:00,25:00' or '5:00,30:00,5'. Duration formats: 'ss', 'mm:ss', 'hh:mm:ss'.
       --max-rounds <MAX_ROUNDS>      Maximum number of pomodoro rounds. 0 = unlimited.
@@ -134,6 +136,22 @@ A sound is played by default when a clock is done. Toggle it with `--sound on|of
 
 A custom sound (`--sound <path>`) is used for the current session only. Every start without a path plays the default sound. To use a custom sound permanently, add an alias to your shell config, e.g. `alias timr='timr-tui --sound {path-to}/my-sound.mp3'`.
 
+## Reminder
+
+`--reminder <text>` adds a text to the desktop notification sent when the countdown is done. A reminder is shown even if desktop notifications are disabled.
+
+```sh
+timr-tui --countdown 5:00 --reminder 'Drain the tea'
+```
+
+## Done command
+
+A program can be run when the countdown is done, e.g. a script for text-to-speech. It is started without a shell. The reminder text (if any) is passed as its only argument. Set it via `--done-command <program>` or in the [config file](#config-file). Toggle it by pressing `t` (see [Keybindings](#keybindings)).
+
+```sh
+timr-tui --countdown 5:00 --reminder 'Drain the tea' --done-command say-it.sh
+```
+
 # Keybindings
 
 Note: To enable Vim motions key binding, run with `--vim=on` once. It will be stored as part of settings, so only running once is needed. To disable, run `--vim=off`.
@@ -167,6 +185,7 @@ Note: To enable Vim motions key binding, run with `--vim=on` once. It will be st
 | <kbd>e</kbd>     | enter edit mode             |
 | <kbd>d</kbd>     | toggle desktop notification |
 | <kbd>s</kbd>     | toggle sound                |
+| <kbd>t</kbd>     | toggle done command         |
 | <kbd>q</kbd>     | quit                        |
 
 **In `edit` mode only:**
@@ -445,6 +464,24 @@ cargo test --no-default-features
 ```
 
 # Misc
+
+## Config file
+
+Optional settings are read from a `config.toml` file:
+
+```sh
+# Linux
+~/.config/timr-tui/config.toml
+# macOS
+/Users/{user}/Library/Application Support/timr-tui/config.toml
+# Windows
+C:/Users/{user}/AppData/Roaming/timr-tui/config/config.toml
+```
+
+```toml
+# program to run when the countdown is done (see "Done command")
+done_command = "say-it.sh"
+```
 
 ## Persistant app state
 

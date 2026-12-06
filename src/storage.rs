@@ -23,6 +23,10 @@ fn default_sound() -> Toggle {
     Toggle::On
 }
 
+fn default_done_command() -> Toggle {
+    Toggle::On
+}
+
 fn deserialize_app_time_format<'de, D>(deserializer: D) -> Result<AppTimeFormat, D::Error>
 where
     D: Deserializer<'de>,
@@ -45,6 +49,8 @@ pub struct AppStorage {
     pub blink: Toggle,
     #[serde(default = "default_sound")]
     pub sound: Toggle,
+    #[serde(default = "default_done_command")]
+    pub done_command: Toggle,
     #[serde(deserialize_with = "deserialize_app_time_format")]
     pub app_time_format: AppTimeFormat,
     pub style: Style,
@@ -83,6 +89,7 @@ impl Default for AppStorage {
             notification: Toggle::Off,
             blink: Toggle::Off,
             sound: default_sound(),
+            done_command: default_done_command(),
             app_time_format: AppTimeFormat::default(),
             style: Style::default(),
             with_decis: false,
@@ -157,6 +164,14 @@ mod tests {
         json.as_object_mut().unwrap().remove("sound");
         let stg: AppStorage = serde_json::from_value(json).unwrap();
         assert_eq!(stg.sound, Toggle::On);
+    }
+
+    #[test]
+    fn done_command_missing_defaults_to_on() {
+        let mut json = serde_json::to_value(AppStorage::default()).unwrap();
+        json.as_object_mut().unwrap().remove("done_command");
+        let stg: AppStorage = serde_json::from_value(json).unwrap();
+        assert_eq!(stg.done_command, Toggle::On);
     }
 
     #[test]

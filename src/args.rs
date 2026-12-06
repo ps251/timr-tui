@@ -28,6 +28,13 @@ pub struct Args {
     )]
     pub reminder: Option<String>,
 
+    #[arg(
+        long,
+        help = "Program to run when the countdown is done. The reminder text is passed as its only argument. Overrides `done_command` of the config file.",
+        value_hint = clap::ValueHint::CommandName,
+    )]
+    pub done_command: Option<PathBuf>,
+
     #[arg(long, short, value_parser = duration::parse_duration,
         help = "Work time to count down from. Formats: 'ss', 'mm:ss', 'hh:mm:ss'"
     )]

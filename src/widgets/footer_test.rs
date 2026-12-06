@@ -21,6 +21,7 @@ fn w() -> Footer {
         is_tabata: false,
         notification: Toggle::On,
         sound: Some(Toggle::On),
+        done_command: None,
     }
 }
 
@@ -263,4 +264,14 @@ fn test_menu_no_sound() {
     let w = Footer { sound: None, ..w() };
     let t = terminal(w, st());
     assert_snapshot!("menu_no_sound", t.backend());
+}
+
+#[test]
+fn test_menu_done_command() {
+    let w = Footer {
+        done_command: Some(Toggle::On),
+        ..w()
+    };
+    let t = terminal(w, st());
+    assert_snapshot!("menu_done_command", t.backend());
 }

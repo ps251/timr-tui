@@ -1,12 +1,34 @@
 use crate::constants::APP_NAME;
 use color_eyre::eyre::{Result, eyre};
 use directories::ProjectDirs;
+use serde::Deserialize;
 use std::fs;
-use std::path::PathBuf;
+use std::io::ErrorKind;
+use std::path::{Path, PathBuf};
 
 pub struct Config {
     pub log_dir: PathBuf,
     pub data_dir: PathBuf,
+    pub config_file: PathBuf,
+}
+
+/// User settings of `config.toml`
+#[derive(Debug, Default, PartialEq, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Settings {
+    /// Program to run when the countdown is done
+    pub done_command: Option<PathBuf>,
+}
+
+impl Settings {
+    /// Loads settings from `path`. A missing file means default settings.
+    pub fn load(path: &Path) -> Result<Self> {
+        match fs::read_to_string(path) {
+            Ok(content) => toml::from_str(&content).map_err(|e| eyre!("{}: {e}", path.display())),
+            Err(e) if e.kind() == ErrorKind::NotFound => Ok(Self::default()),
+            Err(e) => Err(eyre!("{}: {e}", path.display())),
+        }
+    }
 }
 
 impl Config {
@@ -19,7 +41,13 @@ impl Config {
         let data_dir = get_default_state_dir()?.join("data");
         fs::create_dir_all(&data_dir)?;
 
-        Ok(Self { log_dir, data_dir })
+        let config_file = get_project_dir()?.config_dir().join("config.toml");
+
+        Ok(Self {
+            log_dir,
+            data_dir,
+            config_file,
+        })
     }
 }
 
@@ -38,4 +66,23 @@ fn get_default_state_dir() -> Result<PathBuf> {
         .to_path_buf();
 
     Ok(directory)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn settings_parse() {
+        let settings: Settings = toml::from_str(r#"done_command = "timr-say""#).unwrap();
+        assert_eq!(settings.done_command, Some(PathBuf::from("timr-say")));
+        assert_eq!(toml::from_str::<Settings>("").unwrap(), Settings::default());
+        assert!(toml::from_str::<Settings>("unknown = 1").is_err());
+    }
+
+    #[test]
+    fn settings_missing_file() {
+        let settings = Settings::load(Path::new("missing/config.toml")).unwrap();
+        assert_eq!(settings, Settings::default());
+    }
 }

@@ -75,6 +75,8 @@ pub struct Footer {
     pub notification: Toggle,
     /// `None` = build without sound
     pub sound: Option<Toggle>,
+    /// `None` = no done command configured
+    pub done_command: Option<Toggle>,
 }
 
 const SPACE: &str = " "; // single (empty) SPACE
@@ -229,6 +231,14 @@ impl StatefulWidget for Footer {
                                 Span::styled("s", BOLD),
                                 Span::from(SPACE),
                                 Span::styled(format!("toggle sound {}", !sound), ITALIC),
+                            ]);
+                        }
+                        if let Some(done_command) = self.done_command {
+                            spans.extend([
+                                Span::from(WIDE_SPACE),
+                                Span::styled("t", BOLD),
+                                Span::from(SPACE),
+                                Span::styled(format!("toggle command {}", !done_command), ITALIC),
                             ]);
                         }
                         spans

@@ -19,7 +19,7 @@ use app::{App, FromAppArgs};
 use args::{Args, LOG_DIRECTORY_DEFAULT_MISSING_VALUE};
 use clap::Parser;
 use color_eyre::Result;
-use config::Config;
+use config::{Config, Settings};
 use std::path::PathBuf;
 use storage::{AppStorage, Storage};
 
@@ -32,6 +32,7 @@ async fn main() -> Result<()> {
 
     // get args given by CLI
     let args = Args::parse();
+    let settings = Settings::load(&cfg.config_file)?;
     // Note:
     // `log` arg can have three different values:
     // (1) not set => None
@@ -70,6 +71,7 @@ async fn main() -> Result<()> {
     let app_storage = App::from(FromAppArgs {
         args,
         stg,
+        settings,
         app_tx: events.get_app_event_tx(),
     })
     .run(&mut terminal, events)
