@@ -1,7 +1,7 @@
 use crate::{
     args::Args,
     common::{AppEditMode, AppTime, AppTimeFormat, ClockName, ClockTypeId, Content, Style, Toggle},
-    config::Settings,
+    config::{DoneCommand, Settings},
     constants::{TABATA_MAX_ROUNDS, TABATA_PAUSE, TABATA_WORK, TICK_VALUE_MS},
     event::Event,
     events::{self, TuiEventHandler},
@@ -27,6 +27,7 @@ use time::OffsetDateTime;
 
 #[cfg(feature = "sound")]
 use crate::{args::SoundArg, sound::Sound};
+#[cfg(feature = "sound")]
 use std::path::PathBuf;
 
 use color_eyre::Result;
@@ -37,9 +38,9 @@ use ratatui::{
     widgets::{StatefulWidget, Widget},
 };
 
-use std::path::Path;
 use std::process::Stdio;
 use std::time::Duration;
+use tokio::task::JoinHandle;
 use tracing::{debug, error};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -70,8 +71,11 @@ pub struct App {
     mode: Mode,
     notification: Toggle,
     countdown_reminder: Option<String>,
-    done_command: Option<PathBuf>,
+    done_command: Option<DoneCommand>,
     done_command_toggle: Toggle,
+    #[cfg_attr(not(feature = "sound"), allow(dead_code))]
+    done_command_with_sound: bool,
+    done_command_task: Option<JoinHandle<()>>,
     blink: Toggle,
     sound_toggle: Toggle,
     #[cfg(feature = "sound")]
@@ -95,8 +99,9 @@ pub struct AppArgs {
     pub with_decis: bool,
     pub notification: Toggle,
     pub countdown_reminder: Option<String>,
-    pub done_command: Option<PathBuf>,
+    pub done_command: Option<DoneCommand>,
     pub done_command_toggle: Toggle,
+    pub done_command_with_sound: bool,
     pub blink: Toggle,
     pub sound_toggle: Toggle,
     pub show_menu: bool,
@@ -204,8 +209,12 @@ impl From<FromAppArgs> for App {
             current_value_timer: stg.current_value_timer,
             event: args.event.unwrap_or(stg.event),
             countdown_reminder: args.reminder,
-            done_command: args.done_command.or(settings.done_command),
+            done_command: args
+                .done_command
+                .map(DoneCommand::from)
+                .or(settings.done_command),
             done_command_toggle: stg.done_command,
+            done_command_with_sound: settings.done_command_with_sound,
             app_tx,
             #[cfg(feature = "sound")]
             sound_toggle: args.sound.as_ref().map_or(stg.sound, SoundArg::toggle),
@@ -222,28 +231,32 @@ impl From<FromAppArgs> for App {
     }
 }
 
-/// Runs `program` in background with `reminder` as its only argument
-fn run_done_command(program: &Path, reminder: Option<&str>) {
-    let spawned = tokio::process::Command::new(program)
+/// Runs `cmd` in background with `reminder` as last argument.
+/// Aborting the returned task kills the process.
+fn run_done_command(cmd: &DoneCommand, reminder: Option<&str>) -> Option<JoinHandle<()>> {
+    let spawned = tokio::process::Command::new(&cmd.program)
+        .args(&cmd.args)
         .args(reminder)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
+        .kill_on_drop(true)
         .spawn();
-    let program = program.display().to_string();
+    let program = cmd.program.display().to_string();
     match spawned {
-        Ok(mut child) => {
-            tokio::spawn(async move {
-                match child.wait().await {
-                    Ok(status) if !status.success() => {
-                        error!("done command {program} exited with {status}")
-                    }
-                    Err(err) => error!("done command {program} error: {err}"),
-                    Ok(_) => {}
+        Ok(mut child) => Some(tokio::spawn(async move {
+            match child.wait().await {
+                Ok(status) if !status.success() => {
+                    error!("done command {program} exited with {status}")
                 }
-            });
+                Err(err) => error!("done command {program} error: {err}"),
+                Ok(_) => {}
+            }
+        })),
+        Err(err) => {
+            error!("done command {program} failed to start: {err}");
+            None
         }
-        Err(err) => error!("done command {program} failed to start: {err}"),
     }
 }
 
@@ -288,6 +301,7 @@ impl App {
             countdown_reminder,
             done_command,
             done_command_toggle,
+            done_command_with_sound,
             blink,
             sound_toggle,
             app_tx,
@@ -306,6 +320,8 @@ impl App {
             countdown_reminder,
             done_command,
             done_command_toggle,
+            done_command_with_sound,
+            done_command_task: None,
             blink,
             sound_toggle,
             #[cfg(feature = "sound")]
@@ -470,6 +486,12 @@ impl App {
         // Closure to handle `TuiEvent`'s
         // It returns a flag (bool) whether the app needs to be re-drawn or not
         let handle_tui_events = |app: &mut Self, event: events::TuiEvent, width: u16| {
+            // any key stops a running done command
+            if let events::TuiEvent::Crossterm(CrosstermEvent::Key(_)) = event
+                && let Some(task) = app.done_command_task.take()
+            {
+                task.abort();
+            }
             let previous =
                 matches!(event, events::TuiEvent::Tick).then(|| app.timed_display(width));
             if previous.is_some() {
@@ -533,15 +555,20 @@ impl App {
                         }
                     };
 
-                    if is_countdown
-                        && app.done_command_toggle == Toggle::On
-                        && let Some(program) = &app.done_command
-                    {
-                        run_done_command(program, reminder);
+                    let done_command = app
+                        .done_command
+                        .as_ref()
+                        .filter(|_| is_countdown && app.done_command_toggle == Toggle::On);
+                    if let Some(cmd) = done_command {
+                        if let Some(task) = app.done_command_task.take() {
+                            task.abort();
+                        }
+                        app.done_command_task = run_done_command(cmd, reminder);
                     }
 
                     #[cfg(feature = "sound")]
                     if app.sound_toggle == Toggle::On
+                        && (done_command.is_none() || app.done_command_with_sound)
                         && let Some(sound) = &app.sound
                     {
                         sound.play();

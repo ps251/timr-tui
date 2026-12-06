@@ -16,8 +16,55 @@ pub struct Config {
 #[derive(Debug, Default, PartialEq, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Settings {
-    /// Program to run when the countdown is done
-    pub done_command: Option<PathBuf>,
+    /// Program (and arguments) to run when the countdown is done
+    pub done_command: Option<DoneCommand>,
+    /// Play the sound even if the done command runs
+    pub done_command_with_sound: bool,
+}
+
+/// Program with arguments. A reminder text is appended as last argument.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(try_from = "DoneCommandValue")]
+pub struct DoneCommand {
+    pub program: PathBuf,
+    pub args: Vec<String>,
+}
+
+impl From<PathBuf> for DoneCommand {
+    fn from(program: PathBuf) -> Self {
+        Self {
+            program,
+            args: Vec::new(),
+        }
+    }
+}
+
+/// `"program"` or `["program", "arg", ...]`
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum DoneCommandValue {
+    Program(PathBuf),
+    WithArgs(Vec<String>),
+}
+
+impl TryFrom<DoneCommandValue> for DoneCommand {
+    type Error = &'static str;
+
+    fn try_from(value: DoneCommandValue) -> Result<Self, Self::Error> {
+        match value {
+            DoneCommandValue::Program(program) => Ok(program.into()),
+            DoneCommandValue::WithArgs(mut parts) => {
+                if parts.is_empty() {
+                    return Err("`done_command` must not be empty");
+                }
+                let program = PathBuf::from(parts.remove(0));
+                Ok(Self {
+                    program,
+                    args: parts,
+                })
+            }
+        }
+    }
 }
 
 impl Settings {
@@ -72,12 +119,37 @@ fn get_default_state_dir() -> Result<PathBuf> {
 mod tests {
     use super::*;
 
+    fn parse(s: &str) -> Result<Settings, toml::de::Error> {
+        toml::from_str(s)
+    }
+
     #[test]
     fn settings_parse() {
-        let settings: Settings = toml::from_str(r#"done_command = "timr-say""#).unwrap();
-        assert_eq!(settings.done_command, Some(PathBuf::from("timr-say")));
-        assert_eq!(toml::from_str::<Settings>("").unwrap(), Settings::default());
-        assert!(toml::from_str::<Settings>("unknown = 1").is_err());
+        let settings = parse(r#"done_command = "say""#).unwrap();
+        assert_eq!(settings.done_command, Some(PathBuf::from("say").into()));
+        assert!(!settings.done_command_with_sound);
+        assert_eq!(parse("").unwrap(), Settings::default());
+        assert!(parse("unknown = 1").is_err());
+    }
+
+    #[test]
+    fn settings_parse_command_with_args() {
+        let settings = parse(
+            r#"
+            done_command = ["say", "--repeat", "3"]
+            done_command_with_sound = true
+            "#,
+        )
+        .unwrap();
+        assert_eq!(
+            settings.done_command,
+            Some(DoneCommand {
+                program: PathBuf::from("say"),
+                args: vec!["--repeat".into(), "3".into()],
+            })
+        );
+        assert!(settings.done_command_with_sound);
+        assert!(parse("done_command = []").is_err());
     }
 
     #[test]

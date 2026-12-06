@@ -101,7 +101,7 @@ Usage: timr-tui [OPTIONS]
 Options:
   -c, --countdown <COUNTDOWN>        Countdown time to start from. Formats: 'Yy Dd hh:mm:ss', 'Dd hh:mm:ss', 'Yy mm:ss', 'Dd mm:ss', 'Yy ss', 'Dd ss', 'hh:mm:ss', 'mm:ss', 'ss'. Examples: '1y 5d 10:30:00', '2d 4:00', '1d 10', '5:03'.
       --reminder <REMINDER>          Reminder text for a desktop notification when the countdown is done. Shown even if notifications are disabled.
-      --done-command <DONE_COMMAND>  Program to run when the countdown is done. The reminder text is passed as its only argument. Overrides `done_command` of the config file.
+      --done-command <DONE_COMMAND>  Program to run when the countdown is done. The reminder text is passed as its argument. Overrides `done_command` of the config file.
   -w, --work <WORK>                  Work time to count down from. Formats: 'ss', 'mm:ss', 'hh:mm:ss'
   -p, --pause <PAUSE>                Pause duration. Single value (every round): '5:00'. Variable: 'regular,special[,every_n_rounds]' - special pause every N rounds, default every 4. Examples: '5:00,25:00' or '5:00,30:00,5'. Duration formats: 'ss', 'mm:ss', 'hh:mm:ss'.
       --max-rounds <MAX_ROUNDS>      Maximum number of pomodoro rounds. 0 = unlimited.
@@ -146,7 +146,9 @@ timr-tui --countdown 5:00 --reminder 'Drain the tea'
 
 ## Done command
 
-A program can be run when the countdown is done, e.g. a script for text-to-speech. It is started without a shell. The reminder text (if any) is passed as its only argument. Set it via `--done-command <program>` or in the [config file](#config-file). Toggle it by pressing `t` (see [Keybindings](#keybindings)).
+A program can be run when the countdown is done, e.g. a script for text-to-speech. It is started without a shell. The reminder text (if any) is appended as last argument. Set it via `--done-command <program>` or in the [config file](#config-file) (incl. arguments). Toggle it by pressing `t` (see [Keybindings](#keybindings)). Any key press stops a running done command.
+
+While a done command runs, no sound is played. To play both, set `done_command_with_sound = true` in the [config file](#config-file).
 
 ```sh
 timr-tui --countdown 5:00 --reminder 'Drain the tea' --done-command say-it.sh
@@ -479,8 +481,12 @@ C:/Users/{user}/AppData/Roaming/timr-tui/config/config.toml
 ```
 
 ```toml
-# program to run when the countdown is done (see "Done command")
-done_command = "say-it.sh"
+# program (with arguments) to run when the countdown is done (see "Done command")
+done_command = ["say-it.sh", "--repeat", "3"]
+# or without arguments: done_command = "say-it.sh"
+
+# play the sound while the done command runs (default: false)
+done_command_with_sound = false
 ```
 
 ## Persistant app state

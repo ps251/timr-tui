@@ -30,7 +30,7 @@ pub struct Args {
 
     #[arg(
         long,
-        help = "Program to run when the countdown is done. The reminder text is passed as its only argument. Overrides `done_command` of the config file.",
+        help = "Program to run when the countdown is done. The reminder text is passed as its argument. Overrides `done_command` of the config file.",
         value_hint = clap::ValueHint::CommandName,
     )]
     pub done_command: Option<PathBuf>,
