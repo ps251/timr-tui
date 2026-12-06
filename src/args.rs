@@ -37,6 +37,13 @@ pub struct Args {
 
     #[arg(
         long,
+        help = "Config file to use instead of the default `config.toml` (check README for details).",
+        value_hint = clap::ValueHint::FilePath,
+    )]
+    pub config: Option<PathBuf>,
+
+    #[arg(
+        long,
         requires = "countdown",
         conflicts_with_all = ["work", "pause", "max_rounds", "tabata", "auto_switch", "event"],
         help = "Run a countdown (`--countdown`) without TUI, e.g. in background with `&`. Exits when the countdown is done and its sound and done command are finished."
@@ -215,6 +222,13 @@ mod tests {
         let text = "Tee abgießen: \"grün\" & $HOME!";
         let args = Args::try_parse_from(["timr-tui", "-c", "5:00", "--reminder", text]).unwrap();
         assert_eq!(args.reminder.as_deref(), Some(text));
+    }
+
+    #[test]
+    fn config_path() {
+        let args = Args::try_parse_from(["timr-tui", "--config", "t.toml"]).unwrap();
+        assert_eq!(args.config, Some(PathBuf::from("t.toml")));
+        assert_eq!(Args::try_parse_from(["timr-tui"]).unwrap().config, None);
     }
 
     fn parse_headless(args: &[&str]) -> Result<Args, clap::Error> {

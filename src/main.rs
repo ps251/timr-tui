@@ -35,7 +35,10 @@ async fn main() -> Result<()> {
 
     // get args given by CLI
     let args = Args::parse().validate().unwrap_or_else(|err| err.exit());
-    let settings = Settings::load(&cfg.config_file)?;
+    let settings = match &args.config {
+        Some(path) => Settings::load(path)?,
+        None => Settings::load_or_default(&cfg.config_file)?,
+    };
     // Note:
     // `log` arg can have three different values:
     // (1) not set => None

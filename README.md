@@ -103,6 +103,7 @@ Options:
   -c, --countdown <COUNTDOWN>        Countdown time to start from. Formats: 'Yy Dd hh:mm:ss', 'Dd hh:mm:ss', 'Yy mm:ss', 'Dd mm:ss', 'Yy ss', 'Dd ss', 'hh:mm:ss', 'mm:ss', 'ss'. Examples: '1y 5d 10:30:00', '2d 4:00', '1d 10', '5:03'.
       --reminder <REMINDER>          Reminder text for a desktop notification when the countdown is done. Shown even if notifications are disabled.
       --done-command <DONE_COMMAND>  Program to run when the countdown is done. The reminder text is passed as its argument. Overrides `done_command` of the config file.
+      --config <CONFIG>              Config file to use instead of the default `config.toml` (check README for details).
       --headless                     Run a countdown (`--countdown`) without TUI, e.g. in background with `&`. Exits when the countdown is done and its sound and done command are finished.
   -w, --work <WORK>                  Work time to count down from. Formats: 'ss', 'mm:ss', 'hh:mm:ss'
   -p, --pause <PAUSE>                Pause duration. Single value (every round): '5:00'. Variable: 'regular,special[,every_n_rounds]' - special pause every N rounds, default every 4. Examples: '5:00,25:00' or '5:00,30:00,5'. Duration formats: 'ss', 'mm:ss', 'hh:mm:ss'.
@@ -494,6 +495,12 @@ Optional settings are read from a `config.toml` file:
 /Users/{user}/Library/Application Support/timr-tui/config.toml
 # Windows
 C:/Users/{user}/AppData/Roaming/timr-tui/config/config.toml
+```
+
+`--config <path>` uses another file instead, which must exist. E.g. different done commands per shell alias:
+
+```sh
+alias tea="timr-tui --config ~/.config/timr-tui/tea.toml --countdown 4:00"
 ```
 
 ```toml

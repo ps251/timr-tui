@@ -68,11 +68,22 @@ impl TryFrom<DoneCommandValue> for DoneCommand {
 }
 
 impl Settings {
-    /// Loads settings from `path`. A missing file means default settings.
+    /// Loads settings from `path`, which must exist
     pub fn load(path: &Path) -> Result<Self> {
+        Self::read(path)?.ok_or_else(|| eyre!("{}: file not found", path.display()))
+    }
+
+    /// Loads settings from `path`. A missing file means default settings.
+    pub fn load_or_default(path: &Path) -> Result<Self> {
+        Ok(Self::read(path)?.unwrap_or_default())
+    }
+
+    fn read(path: &Path) -> Result<Option<Self>> {
         match fs::read_to_string(path) {
-            Ok(content) => toml::from_str(&content).map_err(|e| eyre!("{}: {e}", path.display())),
-            Err(e) if e.kind() == ErrorKind::NotFound => Ok(Self::default()),
+            Ok(content) => toml::from_str(&content)
+                .map(Some)
+                .map_err(|e| eyre!("{}: {e}", path.display())),
+            Err(e) if e.kind() == ErrorKind::NotFound => Ok(None),
             Err(e) => Err(eyre!("{}: {e}", path.display())),
         }
     }
@@ -154,7 +165,11 @@ mod tests {
 
     #[test]
     fn settings_missing_file() {
-        let settings = Settings::load(Path::new("missing/config.toml")).unwrap();
-        assert_eq!(settings, Settings::default());
+        let path = Path::new("missing/config.toml");
+        assert_eq!(
+            Settings::load_or_default(path).unwrap(),
+            Settings::default()
+        );
+        assert!(Settings::load(path).is_err());
     }
 }
