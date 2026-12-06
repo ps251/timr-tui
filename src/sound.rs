@@ -62,7 +62,8 @@ impl Sound {
 
     /// Opens the output device on demand and releases it after playing.
     /// A long-lived stream breaks after suspend/resume and floods stderr with errors.
-    pub fn play(&self) {
+    /// The returned thread ends after playing.
+    pub fn play(&self) -> thread::JoinHandle<()> {
         let source = (*self.buffer).clone();
         thread::spawn(move || match open_sink() {
             Ok(sink) => {
@@ -71,7 +72,7 @@ impl Sound {
                 player.sleep_until_end();
             }
             Err(err) => error!("{err}"),
-        });
+        })
     }
 }
 

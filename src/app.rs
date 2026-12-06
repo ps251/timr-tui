@@ -1,11 +1,12 @@
 use crate::{
     args::Args,
     common::{
-        AppEditMode, AppTime, AppTimeFormat, ClockName, ClockTypeId, Content, Style, Toggle,
-        local_nanos, until_next_multiple,
+        AppEditMode, AppTime, AppTimeFormat, ClockName, Content, Style, Toggle, local_nanos,
+        until_next_multiple,
     },
-    config::{DoneCommand, Settings},
+    config::Settings,
     constants::{TABATA_MAX_ROUNDS, TABATA_PAUSE, TABATA_WORK},
+    done::{DoneCommandTask, OnDone},
     event::Event,
     events::{self, TuiEventHandler},
     mono::Mono,
@@ -29,11 +30,6 @@ use crate::{
 use crossterm::event::Event as CrosstermEvent;
 use time::OffsetDateTime;
 
-#[cfg(feature = "sound")]
-use crate::{args::SoundArg, sound::Sound};
-#[cfg(feature = "sound")]
-use std::path::PathBuf;
-
 use color_eyre::Result;
 use ratatui::{
     buffer::Buffer,
@@ -42,10 +38,8 @@ use ratatui::{
     widgets::{StatefulWidget, Widget},
 };
 
-use std::process::Stdio;
 use std::time::Duration;
-use tokio::task::JoinHandle;
-use tracing::{debug, error};
+use tracing::debug;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Mode {
@@ -73,17 +67,9 @@ struct TimedDisplay {
 pub struct App {
     content: Content,
     mode: Mode,
-    notification: Toggle,
-    countdown_reminder: Option<String>,
-    done_command: Option<DoneCommand>,
-    done_command_toggle: Toggle,
-    #[cfg_attr(not(feature = "sound"), allow(dead_code))]
-    done_command_with_sound: bool,
-    done_command_task: Option<JoinHandle<()>>,
+    on_done: OnDone,
+    done_command_task: Option<DoneCommandTask>,
     blink: Toggle,
-    sound_toggle: Toggle,
-    #[cfg(feature = "sound")]
-    sound: Option<Sound>,
     app_time: AppTime,
     /// Time of the last `sync`
     synced_at: Mono,
@@ -103,13 +89,8 @@ pub struct App {
 pub struct AppArgs {
     pub style: Style,
     pub with_decis: bool,
-    pub notification: Toggle,
-    pub countdown_reminder: Option<String>,
-    pub done_command: Option<DoneCommand>,
-    pub done_command_toggle: Toggle,
-    pub done_command_with_sound: bool,
+    pub on_done: OnDone,
     pub blink: Toggle,
-    pub sound_toggle: Toggle,
     pub show_menu: bool,
     pub vim_motions: bool,
     pub app_time_format: AppTimeFormat,
@@ -128,8 +109,6 @@ pub struct AppArgs {
     pub current_value_timer: Duration,
     pub event: Event,
     pub app_tx: events::AppEventTx,
-    #[cfg(feature = "sound")]
-    pub sound_path: Option<PathBuf>,
     pub footer_toggle_app_time: Toggle,
 }
 
@@ -151,6 +130,7 @@ impl From<FromAppArgs> for App {
             app_tx,
         } = args;
 
+        let on_done = OnDone::new(&args, &stg, settings);
         let work_from_args = args.tabata.then_some(TABATA_WORK).or(args.work);
         let pause_from_args = args
             .tabata
@@ -170,7 +150,7 @@ impl From<FromAppArgs> for App {
             with_decis: args.decis || stg.with_decis,
             show_menu: args.menu || stg.show_menu,
             vim_motions: args.vim.unwrap_or(stg.vim).into(),
-            notification: args.notification.unwrap_or(stg.notification),
+            on_done,
             blink: args.blink.unwrap_or(stg.blink),
             app_time_format: stg.app_time_format,
             // Check args to set a possible mode to start with.
@@ -214,71 +194,10 @@ impl From<FromAppArgs> for App {
             },
             current_value_timer: stg.current_value_timer,
             event: args.event.unwrap_or(stg.event),
-            countdown_reminder: args.reminder,
-            done_command: args
-                .done_command
-                .map(DoneCommand::from)
-                .or(settings.done_command),
-            done_command_toggle: stg.done_command,
-            done_command_with_sound: settings.done_command_with_sound,
             app_tx,
-            #[cfg(feature = "sound")]
-            sound_toggle: args.sound.as_ref().map_or(stg.sound, SoundArg::toggle),
-            // without sound: keep the stored value for builds with sound
-            #[cfg(not(feature = "sound"))]
-            sound_toggle: stg.sound,
-            #[cfg(feature = "sound")]
-            sound_path: match args.sound {
-                Some(SoundArg::File(path)) => Some(path),
-                _ => None,
-            },
             footer_toggle_app_time: stg.footer_app_time,
         })
     }
-}
-
-/// Runs `cmd` in background with `reminder` as last argument.
-/// Aborting the returned task kills the process.
-fn run_done_command(cmd: &DoneCommand, reminder: Option<&str>) -> Option<JoinHandle<()>> {
-    let spawned = tokio::process::Command::new(&cmd.program)
-        .args(&cmd.args)
-        .args(reminder)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .kill_on_drop(true)
-        .spawn();
-    let program = cmd.program.display().to_string();
-    match spawned {
-        Ok(mut child) => Some(tokio::spawn(async move {
-            match child.wait().await {
-                Ok(status) if !status.success() => {
-                    error!("done command {program} exited with {status}")
-                }
-                Err(err) => error!("done command {program} error: {err}"),
-                Ok(_) => {}
-            }
-        })),
-        Err(err) => {
-            error!("done command {program} failed to start: {err}");
-            None
-        }
-    }
-}
-
-/// Escapes `text` if the notification server renders markup in bodies
-fn notification_body(text: &str) -> String {
-    #[cfg(all(unix, not(target_os = "macos")))]
-    if notify_rust::get_capabilities().is_ok_and(|caps| caps.iter().any(|c| c == "body-markup")) {
-        return escape_markup(text);
-    }
-    text.to_owned()
-}
-
-fn escape_markup(text: &str) -> String {
-    text.replace('&', "&amp;")
-        .replace('<', "&lt;")
-        .replace('>', "&gt;")
 }
 
 impl App {
@@ -303,35 +222,18 @@ impl App {
             pomodoro_auto_switch,
             pomodoro_max_rounds,
             event,
-            notification,
-            countdown_reminder,
-            done_command,
-            done_command_toggle,
-            done_command_with_sound,
+            on_done,
             blink,
-            sound_toggle,
             app_tx,
             footer_toggle_app_time,
-            #[cfg(feature = "sound")]
-            sound_path,
         } = args;
         let app_time = AppTime::new();
 
-        #[cfg(feature = "sound")]
-        let sound = Sound::new(sound_path).ok();
-
         Self {
             mode: Mode::Running,
-            notification,
-            countdown_reminder,
-            done_command,
-            done_command_toggle,
-            done_command_with_sound,
+            on_done,
             done_command_task: None,
             blink,
-            sound_toggle,
-            #[cfg(feature = "sound")]
-            sound,
             content,
             app_time,
             synced_at: Mono::now(),
@@ -480,12 +382,12 @@ impl App {
                 }
                 // toogle menu
                 KeyCode::Char('m') => app.footer.set_show_menu(!app.footer.get_show_menu()),
-                KeyCode::Char('d') => app.notification = !app.notification,
-                KeyCode::Char('t') if app.done_command.is_some() => {
-                    app.done_command_toggle = !app.done_command_toggle
+                KeyCode::Char('d') => app.on_done.notification = !app.on_done.notification,
+                KeyCode::Char('t') if app.on_done.command.is_some() => {
+                    app.on_done.command_toggle = !app.on_done.command_toggle
                 }
                 #[cfg(feature = "sound")]
-                KeyCode::Char('s') => app.sound_toggle = !app.sound_toggle,
+                KeyCode::Char('s') => app.on_done.sound_toggle = !app.on_done.sound_toggle,
                 _ => {}
             };
         };
@@ -493,10 +395,8 @@ impl App {
         // It returns a flag (bool) whether the app needs to be re-drawn or not
         let handle_tui_events = |app: &mut Self, event: events::TuiEvent, width: u16| {
             // any key stops a running done command
-            if let events::TuiEvent::Crossterm(CrosstermEvent::Key(_)) = event
-                && let Some(task) = app.done_command_task.take()
-            {
-                task.abort();
+            if let events::TuiEvent::Crossterm(CrosstermEvent::Key(_)) = event {
+                app.done_command_task = None;
             }
             let previous =
                 matches!(event, events::TuiEvent::Tick).then(|| app.timed_display(width));
@@ -536,46 +436,9 @@ impl App {
             match event {
                 events::AppEvent::ClockDone(type_id, name, description) => {
                     debug!("AppEvent::ClockDone");
-
-                    let is_countdown = matches!(type_id, ClockTypeId::Countdown);
-                    let reminder = app.countdown_reminder.as_deref().filter(|_| is_countdown);
-                    if app.notification == Toggle::On || reminder.is_some() {
-                        let msg = match type_id {
-                            ClockTypeId::Timer => {
-                                format!("{name} stopped by reaching its maximum value.")
-                            }
-                            _ => match description {
-                                Some(desc) => format!("{name} {desc} done!"),
-                                None => format!("{name} done!"),
-                            },
-                        };
-                        let mut notification = notify_rust::Notification::new();
-                        notification.summary(&msg.to_uppercase());
-                        if let Some(reminder) = reminder {
-                            notification.body(&notification_body(reminder));
-                        }
-                        if let Err(err) = notification.show() {
-                            error!("on_done {name} error: {err}");
-                        }
-                    };
-
-                    let done_command = app
-                        .done_command
-                        .as_ref()
-                        .filter(|_| is_countdown && app.done_command_toggle == Toggle::On);
-                    if let Some(cmd) = done_command {
-                        if let Some(task) = app.done_command_task.take() {
-                            task.abort();
-                        }
-                        app.done_command_task = run_done_command(cmd, reminder);
-                    }
-
-                    #[cfg(feature = "sound")]
-                    if app.sound_toggle == Toggle::On
-                        && (done_command.is_none() || app.done_command_with_sound)
-                        && let Some(sound) = &app.sound
-                    {
-                        sound.play();
+                    let tasks = app.on_done.run(type_id, name, description);
+                    if tasks.command.is_some() {
+                        app.done_command_task = tasks.command;
                     }
                 }
                 events::AppEvent::SetCursor(position) => {
@@ -796,10 +659,10 @@ impl App {
             content: self.content,
             show_menu: self.footer.get_show_menu(),
             vim: self.vim_motions.into(),
-            notification: self.notification,
+            notification: self.on_done.notification,
             blink: self.blink,
-            sound: self.sound_toggle,
-            done_command: self.done_command_toggle,
+            sound: self.on_done.sound_toggle,
+            done_command: self.on_done.command_toggle,
             app_time_format: self.app_time_format,
             style: self.style,
             with_decis: self.with_decis,
@@ -884,29 +747,17 @@ impl StatefulWidget for AppWidget {
             app_time: state.app_time,
             pomodoro_auto_switch: state.pomodoro.get_auto_switch(),
             is_tabata: state.pomodoro.is_tabata(),
-            notification: state.notification,
+            notification: state.on_done.notification,
             #[cfg(feature = "sound")]
-            sound: Some(state.sound_toggle),
+            sound: Some(state.on_done.sound_toggle),
             #[cfg(not(feature = "sound"))]
             sound: None,
             done_command: state
-                .done_command
+                .on_done
+                .command
                 .is_some()
-                .then_some(state.done_command_toggle),
+                .then_some(state.on_done.command_toggle),
         }
         .render(v2, buf, &mut state.footer);
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::escape_markup;
-
-    #[test]
-    fn escape_markup_keeps_text() {
-        assert_eq!(
-            escape_markup(r#"Tee & <Milch> "grün" $HOME"#),
-            r#"Tee &amp; &lt;Milch&gt; "grün" $HOME"#
-        );
     }
 }

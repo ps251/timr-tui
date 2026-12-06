@@ -2773,6 +2773,7 @@ dependencies = [
  "directories",
  "futures",
  "insta",
+ "libc",
  "notify-rust",
  "ratatui",
  "rodio",

@@ -2,8 +2,10 @@ mod app;
 mod common;
 mod config;
 mod constants;
+mod done;
 mod event;
 mod events;
+mod headless;
 mod logging;
 mod mono;
 
@@ -32,7 +34,7 @@ async fn main() -> Result<()> {
     color_eyre::install()?;
 
     // get args given by CLI
-    let args = Args::parse();
+    let args = Args::parse().validate().unwrap_or_else(|err| err.exit());
     let settings = Settings::load(&cfg.config_file)?;
     // Note:
     // `log` arg can have three different values:
@@ -57,9 +59,6 @@ async fn main() -> Result<()> {
         logging::Logger::new(dir).init()?;
     }
 
-    let mut terminal = terminal::setup()?;
-    let events = events::Events::new();
-
     // check persistant storage
     let storage = Storage::new(cfg.data_dir);
     // option to reset previous stored data to `default`
@@ -68,6 +67,16 @@ async fn main() -> Result<()> {
     } else {
         storage.load().unwrap_or_default()
     };
+
+    // read-only: stored data is never saved
+    if args.headless {
+        let code = headless::run(&args, &stg, settings).await;
+        // don't wait for a sound stopped by a signal
+        std::process::exit(code.into());
+    }
+
+    let mut terminal = terminal::setup()?;
+    let events = events::Events::new();
 
     let app_storage = App::from(FromAppArgs {
         args,

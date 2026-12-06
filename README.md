@@ -14,6 +14,7 @@ TUI to organize your time: Pomodoro, Tabata, Countdown, Timer, Event.
 - [Preview](#preview)
 - [CLI](#cli)
 - [Notification](#notification)
+- [Headless](#headless)
 - [Keybindings](#keybindings)
 - [Installation](#installation)
 - [Development](#development)
@@ -102,6 +103,7 @@ Options:
   -c, --countdown <COUNTDOWN>        Countdown time to start from. Formats: 'Yy Dd hh:mm:ss', 'Dd hh:mm:ss', 'Yy mm:ss', 'Dd mm:ss', 'Yy ss', 'Dd ss', 'hh:mm:ss', 'mm:ss', 'ss'. Examples: '1y 5d 10:30:00', '2d 4:00', '1d 10', '5:03'.
       --reminder <REMINDER>          Reminder text for a desktop notification when the countdown is done. Shown even if notifications are disabled.
       --done-command <DONE_COMMAND>  Program to run when the countdown is done. The reminder text is passed as its argument. Overrides `done_command` of the config file.
+      --headless                     Run a countdown (`--countdown`) without TUI, e.g. in background with `&`. Exits when the countdown is done and its sound and done command are finished.
   -w, --work <WORK>                  Work time to count down from. Formats: 'ss', 'mm:ss', 'hh:mm:ss'
   -p, --pause <PAUSE>                Pause duration. Single value (every round): '5:00'. Variable: 'regular,special[,every_n_rounds]' - special pause every N rounds, default every 4. Examples: '5:00,25:00' or '5:00,30:00,5'. Duration formats: 'ss', 'mm:ss', 'hh:mm:ss'.
       --max-rounds <MAX_ROUNDS>      Maximum number of pomodoro rounds. 0 = unlimited.
@@ -146,13 +148,27 @@ timr-tui --countdown 5:00 --reminder 'Drain the tea'
 
 ## Done command
 
-A program can be run when the countdown is done, e.g. a script for text-to-speech. It is started without a shell. The reminder text (if any) is appended as last argument. Set it via `--done-command <program>` or in the [config file](#config-file) (incl. arguments). Toggle it by pressing `t` (see [Keybindings](#keybindings)). Any key press stops a running done command.
+A program can be run when the countdown is done, e.g. a script for text-to-speech. It is started without a shell. The reminder text (if any) is appended as last argument. Set it via `--done-command <program>` or in the [config file](#config-file) (incl. arguments). Toggle it by pressing `t` (see [Keybindings](#keybindings)). Any key press stops a running done command (incl. programs started by it).
 
 While a done command runs, no sound is played. To play both, set `done_command_with_sound = true` in the [config file](#config-file).
 
 ```sh
 timr-tui --countdown 5:00 --reminder 'Drain the tea' --done-command say-it.sh
 ```
+
+# Headless
+
+`--headless` runs a countdown without TUI, e.g. in background of a shell. It prints one line with the duration and the finish time, nothing else. It doesn't read any input, so it's not stopped as a background job.
+
+```sh
+timr-tui --headless --countdown 5:00 --reminder 'Drain the tea' &
+```
+
+When the countdown is done, it acts as the TUI does: [desktop notification](#desktop), [reminder](#reminder), [done command](#done-command) or [sound](#sound). It exits (code `0`) after sound and done command are finished. `Ctrl+C`, `SIGTERM` or `SIGHUP` (unless ignored, e.g. by `nohup`) before stop it without any alarm (exit code `128` + signal number); afterwards they stop a running done command.
+
+Settings stored by the TUI (e.g. sound, notifications) and the [config file](#config-file) are read, but never changed. Arguments win. A `--done-command` runs even if done commands are toggled off in the TUI. Other modes than countdown are not supported.
+
+The countdown runs to a fixed point in time and keeps counting while the system is suspended. To keep it running after closing the terminal, start it with `nohup` or `setsid`.
 
 # Keybindings
 

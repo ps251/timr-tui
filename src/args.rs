@@ -6,9 +6,9 @@ use crate::{
 };
 #[cfg(feature = "sound")]
 use crate::{sound, sound::SoundError};
-use clap::Parser;
 #[cfg(feature = "sound")]
 use clap::ValueEnum;
+use clap::{CommandFactory, Parser, error::ErrorKind};
 use std::path::PathBuf;
 use std::time::Duration;
 
@@ -34,6 +34,14 @@ pub struct Args {
         value_hint = clap::ValueHint::CommandName,
     )]
     pub done_command: Option<PathBuf>,
+
+    #[arg(
+        long,
+        requires = "countdown",
+        conflicts_with_all = ["work", "pause", "max_rounds", "tabata", "auto_switch", "event"],
+        help = "Run a countdown (`--countdown`) without TUI, e.g. in background with `&`. Exits when the countdown is done and its sound and done command are finished."
+    )]
+    pub headless: bool,
 
     #[arg(long, short, value_parser = duration::parse_duration,
         help = "Work time to count down from. Formats: 'ss', 'mm:ss', 'hh:mm:ss'"
@@ -123,6 +131,19 @@ pub struct Args {
     pub log: Option<PathBuf>,
 }
 
+impl Args {
+    /// Checks argument combinations `clap` can't express
+    pub fn validate(self) -> Result<Self, clap::Error> {
+        if self.headless && self.mode.is_some_and(|mode| mode != Content::Countdown) {
+            return Err(Self::command().error(
+                ErrorKind::ArgumentConflict,
+                "`--headless` supports the countdown only, not `--mode` with another mode",
+            ));
+        }
+        Ok(self)
+    }
+}
+
 fn pause_duration_parser(s: &str) -> Result<PauseDuration, String> {
     let parse = |s| duration::parse_duration(s).map_err(|e| e.to_string());
     let parts: Vec<&str> = s.splitn(3, ',').collect();
@@ -194,6 +215,38 @@ mod tests {
         let text = "Tee abgießen: \"grün\" & $HOME!";
         let args = Args::try_parse_from(["timr-tui", "-c", "5:00", "--reminder", text]).unwrap();
         assert_eq!(args.reminder.as_deref(), Some(text));
+    }
+
+    fn parse_headless(args: &[&str]) -> Result<Args, clap::Error> {
+        Args::try_parse_from([&["timr-tui", "--headless"], args].concat())?.validate()
+    }
+
+    #[test]
+    fn headless_countdown() {
+        let args = parse_headless(&["-c", "5:00", "--reminder", "Tee"]).unwrap();
+        assert!(args.headless);
+        assert_eq!(args.countdown, Some(FIVE_MIN));
+        assert!(parse_headless(&["-c", "5:00", "-m", "countdown"]).is_ok());
+    }
+
+    #[test]
+    fn headless_requires_countdown() {
+        let err = parse_headless(&[]).err().unwrap();
+        assert_eq!(err.kind(), ErrorKind::MissingRequiredArgument);
+    }
+
+    #[test]
+    fn headless_rejects_other_modes() {
+        for args in [
+            &["-c", "5:00", "-m", "timer"][..],
+            &["-c", "5:00", "-w", "25:00"],
+            &["-c", "5:00", "-p", "5:00"],
+            &["-c", "5:00", "--tabata"],
+            &["-c", "5:00", "-e", "2030-01-01 10:00:00"],
+        ] {
+            let err = parse_headless(args).err().unwrap();
+            assert_eq!(err.kind(), ErrorKind::ArgumentConflict, "{args:?}");
+        }
     }
 }
 
