@@ -19,7 +19,6 @@ fn args() -> ClockStateArgs {
     ClockStateArgs {
         initial_value: Duration::from_hours(21),
         current_value: Duration::from_mins(21),
-        tick_value: Duration::from_millis(100),
         with_decis: false,
         app_tx: None,
     }

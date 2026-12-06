@@ -12,6 +12,7 @@ use ratatui::{
 };
 
 use crate::widgets::clock_elements::FOUR_DIGITS_WIDTH;
+use crate::widgets::progressbar;
 use crate::{
     common::{ClockDescription, ClockName, ClockTypeId, Style as DigitStyle},
     duration::{
@@ -19,6 +20,7 @@ use crate::{
         ONE_SECOND, ONE_YEAR,
     },
     events::{AppEvent, AppEventTx},
+    mono::Mono,
     widgets::clock_elements::{
         COLON_WIDTH, Colon, DIGIT_HEIGHT, DIGIT_LABEL_WIDTH, DIGIT_SPACE_WIDTH, DIGIT_WIDTH,
         DOT_WIDTH, Digit, Dot, THREE_DIGITS_WIDTH, TWO_DIGITS_WIDTH,
@@ -174,6 +176,81 @@ pub fn count_by_mode(times: u32, mode: &Mode) -> Duration {
 
 const RANGE_OF_DONE_COUNT: u64 = 4;
 pub const MAX_DONE_COUNT: u64 = RANGE_OF_DONE_COUNT * 5;
+/// Duration of one `done_count` step
+const DONE_COUNT_STEP: Duration = ONE_DECI_SECOND;
+/// Wakeup delay after a falling value has crossed a boundary,
+/// to make sure the shown (truncated) value has changed
+pub const STEP_DELAY: Duration = Duration::from_millis(1);
+
+/// Counting direction of a running clock
+pub trait ClockKind {
+    /// Value after running `elapsed` time starting at `value`
+    fn advance(value: DurationEx, elapsed: Duration) -> DurationEx;
+
+    fn is_finished(value: &DurationEx) -> bool;
+
+    /// Running time from `value` until the clock finishes
+    fn until_finished(value: Duration) -> Duration;
+
+    /// Running time from `value` until its multiple of `unit` changes (or the clock finishes)
+    fn until_step(value: Duration, unit: Duration) -> Duration;
+}
+
+fn rem(value: Duration, unit: Duration) -> Duration {
+    Duration::from_nanos((value.as_nanos() % unit.as_nanos()) as u64)
+}
+
+/// Counter (in `DONE_COUNT_STEP`s) running down after a clock is done, used for blinking.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct DoneCount {
+    done_at: Option<Mono>,
+    /// `None` before and after counting
+    count: Option<u64>,
+}
+
+impl DoneCount {
+    pub fn start(&mut self, done_at: Mono) {
+        self.done_at = Some(done_at);
+        self.sync();
+    }
+
+    pub fn sync(&mut self) {
+        let now = Mono::now();
+        self.count = self.done_at.and_then(|done_at| {
+            let steps = now.since(done_at).as_nanos() / DONE_COUNT_STEP.as_nanos();
+            MAX_DONE_COUNT.checked_sub(steps.try_into().unwrap_or(u64::MAX))
+        });
+    }
+
+    pub fn get(&self) -> Option<u64> {
+        self.count
+    }
+
+    pub fn done_at(&self) -> Option<Mono> {
+        self.done_at
+    }
+
+    /// Time counting ends
+    pub fn end(&self) -> Option<Mono> {
+        self.count?;
+        self.done_at
+            .map(|done_at| done_at + DONE_COUNT_STEP * (MAX_DONE_COUNT as u32 + 1))
+    }
+
+    /// Next time blinking toggles or counting ends
+    pub fn next_change(&self) -> Option<Mono> {
+        let done_at = self.done_at?;
+        let count = self.count?;
+        let blink = should_blink(Some(count));
+        (MAX_DONE_COUNT - count + 1..=MAX_DONE_COUNT + 1)
+            .find(|step| {
+                MAX_DONE_COUNT
+                    .checked_sub(*step)
+                    .is_none_or(|c| should_blink(Some(c)) != blink)
+            })
+            .map(|step| done_at + DONE_COUNT_STEP * step as u32)
+    }
+}
 
 pub struct ClockState<T> {
     type_id: ClockTypeId,
@@ -182,23 +259,19 @@ pub struct ClockState<T> {
     initial_value: DurationEx,
     current_value: DurationEx,
     prev_value: DurationEx,
-    tick_value: DurationEx,
+    /// Start time and value of a running clock
+    running: Option<(Mono, DurationEx)>,
     mode: Mode,
     format: Format,
     pub with_decis: bool,
     app_tx: Option<AppEventTx>,
-    /// Tick counter starting whenever `Mode::DONE` has been reached.
-    /// Initial value is set in `done()`.
-    /// Updates happened in `update_done_count`
-    /// Default value: `None`
-    done_count: Option<u64>,
+    done_count: DoneCount,
     phantom: PhantomData<T>,
 }
 
 pub struct ClockStateArgs {
     pub initial_value: Duration,
     pub current_value: Duration,
-    pub tick_value: Duration,
     pub with_decis: bool,
     pub app_tx: Option<AppEventTx>,
 }
@@ -234,13 +307,13 @@ impl ClockDisplay {
     }
 }
 
-impl<T> ClockState<T> {
+impl<T: ClockKind> ClockState<T> {
     pub(crate) fn display(&self, blink: bool) -> ClockDisplay {
         ClockDisplay::new(
             &self.current_value,
             self.format,
             self.with_decis,
-            blink && should_blink(self.done_count),
+            blink && should_blink(self.done_count.get()),
             self.is_done(),
         )
     }
@@ -277,8 +350,14 @@ impl<T> ClockState<T> {
         &self.mode
     }
 
+    fn set_mode(&mut self, mode: Mode) {
+        self.running = (mode == Mode::Tick).then_some((Mono::now(), self.current_value));
+        self.mode = mode;
+    }
+
     pub fn run(&mut self) {
-        self.mode = Mode::Tick
+        self.sync();
+        self.set_mode(Mode::Tick);
     }
 
     pub fn is_running(&self) -> bool {
@@ -286,11 +365,64 @@ impl<T> ClockState<T> {
     }
 
     pub fn toggle_pause(&mut self) {
-        self.mode = if self.mode == Mode::Tick {
-            Mode::Pause
-        } else {
-            Mode::Tick
+        let was_running = self.is_running();
+        self.sync();
+        // finished just now
+        if was_running && self.is_done() {
+            return;
         }
+        self.set_mode(if was_running { Mode::Pause } else { Mode::Tick });
+    }
+
+    /// Updates `current_value` of a running clock and the `done` state
+    pub fn sync(&mut self) {
+        let now = Mono::now();
+        if let Some((start, value)) = self.running {
+            self.current_value = T::advance(value, now.since(start));
+            if T::is_finished(&self.current_value) {
+                self.done_count
+                    .start(start + T::until_finished(value.into()));
+                self.done();
+            }
+            self.update_format();
+        }
+        self.done_count.sync();
+    }
+
+    /// Restarts a running clock at its current value, skipping the time since the last `sync`
+    pub fn rebase(&mut self) {
+        if self.running.is_some() {
+            self.set_mode(Mode::Tick);
+        }
+    }
+
+    /// Time a running clock finishes
+    pub fn deadline(&self) -> Option<Mono> {
+        self.running
+            .map(|(start, value)| start + T::until_finished(value.into()))
+    }
+
+    /// Next time the digits of a running clock change
+    pub fn next_step(&self) -> Option<Mono> {
+        let (start, value) = self.running?;
+        let current = Duration::from(self.current_value);
+        let elapsed = current.abs_diff(value.into());
+        let unit = if self.with_decis {
+            ONE_DECI_SECOND
+        } else {
+            ONE_SECOND
+        };
+        Some(start + elapsed + T::until_step(current, unit))
+    }
+
+    /// Next time blinking toggles or `done_count` ends
+    pub fn next_done_count_change(&self) -> Option<Mono> {
+        self.done_count.next_change()
+    }
+
+    /// Time `done_count` ends (see `is_done_counted`)
+    pub fn done_count_end(&self) -> Option<Mono> {
+        self.done_count.end()
     }
 
     pub fn get_format(&self) -> &Format {
@@ -311,6 +443,9 @@ impl<T> ClockState<T> {
 
     pub fn set_current_value(&mut self, duration: DurationEx) {
         self.current_value = duration;
+        if self.running.is_some() {
+            self.set_mode(Mode::Tick);
+        }
         self.update_format();
     }
 
@@ -319,7 +454,8 @@ impl<T> ClockState<T> {
     }
 
     pub fn toggle_edit(&mut self) {
-        self.mode = match self.mode.clone() {
+        self.sync();
+        let mode = match self.mode.clone() {
             Mode::Editable(_, prev) => {
                 let p = *prev;
                 // Update `Mode`
@@ -346,6 +482,7 @@ impl<T> ClockState<T> {
                 }
             }
         };
+        self.set_mode(mode);
     }
 
     fn edit_current_up(&mut self, times: u32) {
@@ -475,9 +612,9 @@ impl<T> ClockState<T> {
     }
 
     pub fn reset(&mut self) {
-        self.mode = Mode::Initial;
+        self.set_mode(Mode::Initial);
         self.current_value = self.initial_value;
-        self.done_count = None;
+        self.done_count = DoneCount::default();
         self.update_format();
     }
 
@@ -486,19 +623,22 @@ impl<T> ClockState<T> {
     }
 
     pub fn is_done_counted(&self) -> bool {
-        self.is_done() && self.done_count.is_none()
+        self.is_done() && self.done_count.get().is_none()
+    }
+
+    pub fn done_at(&self) -> Option<Mono> {
+        self.done_count.done_at()
     }
 
     fn done(&mut self) {
         if !self.is_done() {
-            self.mode = Mode::Done;
+            self.set_mode(Mode::Done);
             let type_id = self.get_type_id().clone();
             let name = self.get_name_or_default();
             let description = self.description.clone();
             if let Some(tx) = &self.app_tx {
                 _ = tx.send(AppEvent::ClockDone(type_id, name, description));
             };
-            self.done_count = Some(MAX_DONE_COUNT);
         }
     }
 
@@ -506,33 +646,34 @@ impl<T> ClockState<T> {
         let d: &DurationEx = self.get_current_value();
         self.format = format_by_duration(d);
     }
-
-    /// Updates inner value of `done_count`.
-    /// It should be called whenever `TuiEvent::Tick` is handled.
-    /// At first glance it might happen in `Clock::tick`, but sometimes
-    /// `tick` won't be called again after `Mode::Done` event (e.g. in `widget::Countdown`).
-    /// That's why `update_done_count` is called from "outside".
-    pub fn update_done_count(&mut self) {
-        self.done_count = count_clock_done(self.done_count);
-    }
-}
-
-/// Safe way to count a possible `done` value
-pub fn count_clock_done(value: Option<u64>) -> Option<u64> {
-    // Safe substraction for `Some(value > 1)`
-    // `None` means `done` == no counting anymore.
-    value.and_then(|count| count.checked_sub(1))
 }
 
 #[derive(Debug, Clone)]
 pub struct Countdown {}
+
+impl ClockKind for Countdown {
+    fn advance(value: DurationEx, elapsed: Duration) -> DurationEx {
+        value.saturating_sub(elapsed.into())
+    }
+
+    fn is_finished(value: &DurationEx) -> bool {
+        value.eq(&Duration::ZERO.into())
+    }
+
+    fn until_finished(value: Duration) -> Duration {
+        value
+    }
+
+    fn until_step(value: Duration, unit: Duration) -> Duration {
+        (rem(value, unit) + STEP_DELAY).min(value)
+    }
+}
 
 impl ClockState<Countdown> {
     pub fn new(args: ClockStateArgs) -> Self {
         let ClockStateArgs {
             initial_value,
             current_value,
-            tick_value,
             with_decis,
             app_tx,
         } = args;
@@ -543,7 +684,7 @@ impl ClockState<Countdown> {
             initial_value: initial_value.into(),
             current_value: current_value.into(),
             prev_value: current_value.into(),
-            tick_value: tick_value.into(),
+            running: None,
             mode: if current_value == Duration::ZERO {
                 Mode::Done
             } else if current_value == initial_value {
@@ -554,7 +695,7 @@ impl ClockState<Countdown> {
             format: Format::S,
             with_decis,
             app_tx,
-            done_count: None,
+            done_count: DoneCount::default(),
             phantom: PhantomData,
         };
         // update format once
@@ -562,18 +703,20 @@ impl ClockState<Countdown> {
         instance
     }
 
-    pub fn tick(&mut self) {
-        if self.mode == Mode::Tick {
-            self.current_value = self.current_value.saturating_sub(self.tick_value);
-            self.check_done();
-            self.update_format();
-        }
+    /// Time a running countdown reaches `value`
+    fn time_at(&self, value: Duration) -> Option<Mono> {
+        let (start, v0) = self.running?;
+        Duration::from(v0)
+            .checked_sub(value)
+            .map(|elapsed| start + elapsed)
     }
 
-    fn check_done(&mut self) {
-        if self.current_value.eq(&Duration::ZERO.into()) {
-            self.done();
-        }
+    /// Next time a progress bar of `width` cells changes
+    pub fn next_progress_step(&self, width: u16) -> Option<Mono> {
+        let initial = Duration::from(self.initial_value);
+        let elapsed = initial.saturating_sub(self.current_value.into());
+        let step = progressbar::next_step(elapsed.as_millis(), initial.as_millis(), width)?;
+        self.time_at(initial.saturating_sub(Duration::from_millis(step as u64)))
     }
 
     pub fn get_percentage_done(&self) -> u16 {
@@ -614,12 +757,29 @@ impl ClockState<Countdown> {
 #[derive(Debug, Clone)]
 pub struct Timer {}
 
+impl ClockKind for Timer {
+    fn advance(value: DurationEx, elapsed: Duration) -> DurationEx {
+        value.saturating_add(elapsed.into())
+    }
+
+    fn is_finished(value: &DurationEx) -> bool {
+        value.ge(&MAX_DURATION.into())
+    }
+
+    fn until_finished(value: Duration) -> Duration {
+        MAX_DURATION.saturating_sub(value)
+    }
+
+    fn until_step(value: Duration, unit: Duration) -> Duration {
+        (unit - rem(value, unit)).min(Self::until_finished(value))
+    }
+}
+
 impl ClockState<Timer> {
     pub fn new(args: ClockStateArgs) -> Self {
         let ClockStateArgs {
             initial_value,
             current_value,
-            tick_value,
             with_decis,
             app_tx,
         } = args;
@@ -630,7 +790,7 @@ impl ClockState<Timer> {
             initial_value: initial_value.into(),
             current_value: current_value.into(),
             prev_value: current_value.into(),
-            tick_value: tick_value.into(),
+            running: None,
             mode: if current_value == initial_value {
                 Mode::Initial
             } else if current_value >= MAX_DURATION {
@@ -641,26 +801,12 @@ impl ClockState<Timer> {
             format: Format::S,
             with_decis,
             app_tx,
-            done_count: None,
+            done_count: DoneCount::default(),
             phantom: PhantomData,
         };
         // update format once
         instance.update_format();
         instance
-    }
-
-    pub fn tick(&mut self) {
-        if self.mode == Mode::Tick {
-            self.current_value = self.current_value.saturating_add(self.tick_value);
-            self.check_done();
-            self.update_format();
-        }
-    }
-
-    fn check_done(&mut self) {
-        if self.current_value.ge(&MAX_DURATION.into()) {
-            self.done();
-        }
     }
 
     pub fn edit_next(&mut self) {
@@ -1704,7 +1850,7 @@ pub fn render_clock<D: ClockDuration>(area: Rect, buf: &mut Buffer, state: Rende
 
 impl<T> StatefulWidget for ClockWidget<T>
 where
-    T: std::fmt::Debug,
+    T: std::fmt::Debug + ClockKind,
 {
     type State = ClockState<T>;
 
@@ -1715,7 +1861,7 @@ where
 
         // To simulate a blink effect, just use an "empty" symbol (string)
         // It's "empty" all digits and creates an "empty" render area
-        let symbol = if self.blink && should_blink(state.done_count) {
+        let symbol = if self.blink && should_blink(state.done_count.get()) {
             " "
         } else {
             self.style.get_digit_symbol()

@@ -2,6 +2,7 @@ use crate::{
     common::{AppTime, AppTimeFormat, Style},
     duration::{ONE_MINUTE, ONE_SECOND},
     events::TuiEventHandler,
+    mono::{self, Mono},
     widgets::{
         countdown::{Countdown, CountdownState, CountdownStateArgs},
         test_utils::{DrawArgs, FIXED_TIME, Key, draw},
@@ -141,4 +142,45 @@ fn test_countdown_until_hh12mm() {
     });
     let t = terminal(w(), st);
     assert_snapshot!("countdown_until_hh12mm", t.backend());
+}
+
+fn at(d: Duration) -> AppTime {
+    AppTime::Utc(FIXED_TIME + d)
+}
+
+#[test]
+fn test_no_wakeup_when_paused_and_static() {
+    let mut st = st();
+    let now = Mono::now();
+    assert_eq!(st.next_change(now, true, 200), None);
+    st.update(Key::StartStop.into());
+    assert!(st.next_change(now, true, 200).is_some());
+    st.update(Key::StartStop.into());
+    assert_eq!(st.next_change(now, true, 200), None);
+    // finish time moves with local time
+    let mut st = st_with_args(CountdownStateArgs {
+        target_time_format: Some(AppTimeFormat::HhMm),
+        ..args()
+    });
+    st.sync(at(Duration::from_secs(10)));
+    assert_eq!(
+        st.next_change(now, true, 200),
+        Some(now + Duration::from_secs(50) + crate::widgets::clock::STEP_DELAY)
+    );
+}
+
+#[test]
+fn test_done_late_keeps_finish_time() {
+    let mut st = st_with_args(CountdownStateArgs {
+        initial_value: ONE_SECOND,
+        current_value: ONE_SECOND,
+        ..args()
+    });
+    st.sync(at(Duration::ZERO));
+    st.update(Key::StartStop.into());
+    mono::advance(ONE_SECOND * 5);
+    st.sync(at(ONE_SECOND * 5));
+    assert!(st.get_clock().is_done());
+    assert_eq!(st.get_target_time(), Some(FIXED_TIME + ONE_SECOND));
+    assert_eq!(st.label(), "Countdown done +4");
 }

@@ -1,8 +1,8 @@
 use crate::{
-    common::{AppTime, AppTimeFormat, Style},
-    constants::TICK_VALUE_MS,
-    duration::{DurationEx, MAX_DURATION},
+    common::{AppTime, AppTimeFormat, Style, local_nanos, until_next_multiple},
+    duration::{DurationEx, MAX_DURATION, ONE_DECI_SECOND, ONE_SECOND},
     events::{AppEventTx, TuiEvent, TuiEventHandler},
+    mono::Mono,
     widgets::{
         clock::{self, ClockState, ClockStateArgs, ClockWidget},
         edit_time::{EditTimeState, EditTimeStateArgs, EditTimeWidget},
@@ -68,7 +68,6 @@ impl CountdownState {
             clock: ClockState::<clock::Countdown>::new(ClockStateArgs {
                 initial_value,
                 current_value,
-                tick_value: Duration::from_millis(TICK_VALUE_MS),
                 with_decis,
                 app_tx: Some(app_tx.clone()),
             }),
@@ -98,8 +97,68 @@ impl CountdownState {
         self.target_time
     }
 
-    pub fn set_app_time(&mut self, app_time: AppTime) {
+    /// Updates the clock and everything depending on `app_time`
+    pub fn sync(&mut self, app_time: AppTime) {
         self.app_time = app_time;
+        let was_done = self.clock.is_done();
+        self.clock.sync();
+        if !self.clock.is_done() {
+            self.target_time = Some(self.time_to_edit());
+        } else if !was_done && let Some(done_at) = self.clock.done_at() {
+            let overrun = time::Duration::try_from(Mono::now().since(done_at))
+                .unwrap_or(time::Duration::ZERO);
+            self.target_time = Some(OffsetDateTime::from(app_time).saturating_sub(overrun));
+        }
+        let min_time = self.min_time_to_edit();
+        let max_time = self.max_time_to_edit();
+        if let Some(edit_time) = &mut self.edit_time {
+            edit_time.set_min_time(min_time);
+            edit_time.set_max_time(max_time);
+        }
+    }
+
+    /// Next time the display changes. `now` is the time of the last `sync`.
+    pub fn next_change(&self, now: Mono, blink: bool, progress_width: u16) -> Option<Mono> {
+        let clock = &self.clock;
+        let progress = clock.next_progress_step(progress_width);
+        if self.is_time_edit_mode() {
+            // `today`, `tomorrow`, ... label
+            let midnight = until_next_multiple(
+                local_nanos(self.app_time.into()),
+                Duration::from_secs(24 * 60 * 60),
+            );
+            return progress.into_iter().chain([now + midnight]).min();
+        }
+        let unit = if clock.with_decis {
+            ONE_DECI_SECOND
+        } else {
+            ONE_SECOND
+        };
+        let label = match (self.overrun(), self.target_time_format, self.target_time) {
+            (Some(overrun), _, _) => Some(until_next_multiple(overrun.whole_nanoseconds(), unit)),
+            // finish time moves with the local time
+            (None, Some(format), Some(target)) if !clock.is_running() => {
+                Some(until_next_multiple(local_nanos(target), format.unit()))
+            }
+            _ => None,
+        };
+        [
+            clock.next_step(),
+            progress,
+            blink.then(|| clock.next_done_count_change()).flatten(),
+            label.map(|until| now + until),
+        ]
+        .into_iter()
+        .flatten()
+        .min()
+    }
+
+    /// Time (by `app_time`) shown as overrun of a done countdown
+    pub(crate) fn overrun(&self) -> Option<time::Duration> {
+        self.clock
+            .is_done()
+            .then_some(self.target_time?)
+            .map(|target| OffsetDateTime::from(self.app_time) - target)
     }
 
     pub fn set_app_time_format(&mut self, value: Option<AppTimeFormat>) {
@@ -149,10 +208,9 @@ impl CountdownState {
         if !self.clock.is_done() {
             return format!("Countdown {mode}");
         }
-        let now = OffsetDateTime::from(self.app_time);
         let elapsed: DurationEx = self
-            .target_time
-            .and_then(|target| Duration::try_from(now - target).ok())
+            .overrun()
+            .and_then(|overrun| Duration::try_from(overrun).ok())
             .unwrap_or_default()
             .into();
         if self.clock.with_decis {
@@ -174,20 +232,6 @@ impl CountdownState {
 impl TuiEventHandler for CountdownState {
     fn update(&mut self, event: TuiEvent) -> Option<TuiEvent> {
         match event {
-            TuiEvent::Tick => {
-                if !self.clock.is_done() {
-                    self.clock.tick();
-                    self.target_time = Some(self.time_to_edit());
-                } else {
-                    self.clock.update_done_count();
-                }
-                let min_time = self.min_time_to_edit();
-                let max_time = self.max_time_to_edit();
-                if let Some(edit_time) = &mut self.edit_time {
-                    edit_time.set_min_time(min_time);
-                    edit_time.set_max_time(max_time);
-                }
-            }
             // EDIT CLOCK mode
             TuiEvent::Crossterm(CrosstermEvent::Key(key)) if self.is_clock_edit_mode() => {
                 match key.code {

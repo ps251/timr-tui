@@ -1,23 +1,16 @@
 use crossterm::event::{Event as CrosstermEvent, EventStream, KeyEventKind};
 use futures::{Stream, StreamExt};
 use ratatui::layout::Position;
-use std::{pin::Pin, time::Duration};
+use std::pin::Pin;
 use tokio::sync::mpsc;
-use tokio::time::interval;
-use tokio_stream::{StreamMap, wrappers::IntervalStream};
 
 use crate::common::{ClockDescription, ClockName, ClockTypeId};
-use crate::constants::TICK_VALUE_MS;
-
-#[derive(Debug, Clone, Copy, Eq, PartialEq, Hash)]
-enum StreamKey {
-    Ticks,
-    Crossterm,
-}
+use crate::mono::{Alarm, Mono};
 
 #[derive(Clone, Debug)]
 pub enum TuiEvent {
     Error,
+    /// Scheduled wakeup (see `Events::next`)
     Tick,
     Crossterm(CrosstermEvent),
 }
@@ -32,18 +25,17 @@ pub type AppEventTx = mpsc::UnboundedSender<AppEvent>;
 pub type AppEventRx = mpsc::UnboundedReceiver<AppEvent>;
 
 pub struct Events {
-    streams: StreamMap<StreamKey, Pin<Box<dyn Stream<Item = TuiEvent>>>>,
+    crossterm: Pin<Box<dyn Stream<Item = TuiEvent>>>,
     app_channel: (AppEventTx, AppEventRx),
+    alarm: Alarm,
 }
 
 impl Default for Events {
     fn default() -> Self {
         Self {
-            streams: StreamMap::from_iter([
-                (StreamKey::Ticks, tick_stream()),
-                (StreamKey::Crossterm, crossterm_stream()),
-            ]),
+            crossterm: crossterm_stream(),
             app_channel: mpsc::unbounded_channel(),
+            alarm: Alarm::new(),
         }
     }
 }
@@ -58,23 +50,25 @@ impl Events {
         Self::default()
     }
 
-    pub async fn next(&mut self) -> Option<Event> {
-        let streams = &mut self.streams;
-        let app_rx = &mut self.app_channel.1;
+    /// Next terminal or app event, or a `TuiEvent::Tick` at `wakeup`
+    pub async fn next(&mut self, wakeup: Option<Mono>) -> Option<Event> {
+        let alarm = &self.alarm;
+        let wakeup = async move {
+            match wakeup {
+                Some(at) => alarm.wait_until(at).await,
+                None => std::future::pending().await,
+            }
+        };
         tokio::select! {
-            Some((_, event)) = streams.next() => Some(Event::Terminal(event)),
-            Some(app_event) = app_rx.recv() => Some(Event::App(app_event)),
+            Some(event) = self.crossterm.next() => Some(Event::Terminal(event)),
+            Some(app_event) = self.app_channel.1.recv() => Some(Event::App(app_event)),
+            () = wakeup => Some(Event::Terminal(TuiEvent::Tick)),
         }
     }
 
     pub fn get_app_event_tx(&self) -> AppEventTx {
         self.app_channel.0.clone()
     }
-}
-
-fn tick_stream() -> Pin<Box<dyn Stream<Item = TuiEvent>>> {
-    let tick_interval = interval(Duration::from_millis(TICK_VALUE_MS));
-    Box::pin(IntervalStream::new(tick_interval).map(|_| TuiEvent::Tick))
 }
 
 fn crossterm_stream() -> Pin<Box<dyn Stream<Item = TuiEvent>>> {

@@ -1,7 +1,8 @@
 use crate::{
     common::{ClockDescription, ClockName, ClockTypeId, Style},
-    constants::{TABATA_MAX_ROUNDS, TABATA_PAUSE, TABATA_WORK, TICK_VALUE_MS},
+    constants::{TABATA_MAX_ROUNDS, TABATA_PAUSE, TABATA_WORK},
     events::{AppEventTx, TuiEvent, TuiEventHandler},
+    mono::Mono,
     widgets::clock::{ClockState, ClockStateArgs, ClockWidget, Countdown},
 };
 use crossterm::event::{Event as CrosstermEvent, KeyCode, KeyModifiers};
@@ -120,7 +121,6 @@ impl PomodoroState {
                 work: ClockState::<Countdown>::new(ClockStateArgs {
                     initial_value: initial_value_work,
                     current_value: current_value_work,
-                    tick_value: Duration::from_millis(TICK_VALUE_MS),
                     with_decis,
                     app_tx: Some(app_tx.clone()),
                 })
@@ -128,7 +128,6 @@ impl PomodoroState {
                 pause: ClockState::<Countdown>::new(ClockStateArgs {
                     initial_value: pause_duration.for_round(round),
                     current_value: current_value_pause,
-                    tick_value: Duration::from_millis(TICK_VALUE_MS),
                     with_decis,
                     app_tx: Some(app_tx),
                 })
@@ -296,8 +295,25 @@ impl PomodoroState {
         self.get_clock_work_mut().reset();
     }
 
+    /// Updates the current clock and switches automatically.
+    /// The other clock is frozen (see `switch_mode`).
+    pub fn sync(&mut self) {
+        self.get_clock_mut().sync();
+        if self.auto_switch && self.get_clock().is_done_counted() {
+            self.switch_mode_auto();
+        }
+    }
+
+    /// Next time `sync` switches automatically
+    pub fn next_auto_switch(&self) -> Option<Mono> {
+        self.auto_switch
+            .then(|| self.get_clock().done_count_end())
+            .flatten()
+    }
+
     // Switch `Mode`
     fn switch_mode(&mut self) {
+        self.get_clock_mut().sync();
         match self.mode {
             Mode::Pause => {
                 // count round if both clocks are done
@@ -312,6 +328,7 @@ impl PomodoroState {
                 self.mode = Mode::Pause;
             }
         }
+        self.get_clock_mut().rebase();
     }
 
     // Switch `Mode` automatically
@@ -327,13 +344,6 @@ impl TuiEventHandler for PomodoroState {
     fn update(&mut self, event: TuiEvent) -> Option<TuiEvent> {
         let edit_mode = self.get_clock().is_edit_mode();
         match event {
-            TuiEvent::Tick => {
-                self.get_clock_mut().tick();
-                self.get_clock_mut().update_done_count();
-                if self.auto_switch && self.get_clock().is_done_counted() {
-                    self.switch_mode_auto();
-                }
-            }
             // EDIT mode
             TuiEvent::Crossterm(CrosstermEvent::Key(key)) if edit_mode => match key.code {
                 // Skip changes

@@ -12,11 +12,18 @@ use tui_input::Input;
 use tui_input::backend::crossterm::EventHandler;
 
 use crate::{
-    common::{AppTime, AppTimeFormat, ClockName, ClockTypeId, Style as DigitStyle},
-    duration::CalendarDuration,
+    common::{
+        AppTime, AppTimeFormat, ClockName, ClockTypeId, Style as DigitStyle, until_next_multiple,
+    },
+    duration::{CalendarDuration, ONE_DECI_SECOND, ONE_SECOND},
     event::Event,
     events::{AppEvent, AppEventTx, TuiEvent, TuiEventHandler},
-    widgets::{clock, clock_elements::DIGIT_HEIGHT},
+    mono::Mono,
+    widgets::{
+        clock::{self, DoneCount, STEP_DELAY},
+        clock_elements::DIGIT_HEIGHT,
+        progressbar,
+    },
 };
 use std::{cmp::max, time::Duration};
 
@@ -66,9 +73,7 @@ pub struct EventState {
     start_time: OffsetDateTime,
     with_decis: bool,
     event_time_format: Option<AppTimeFormat>,
-    /// counter to simulate `DONE` state
-    /// Default value: `None`
-    done_count: Option<u64>,
+    done_count: DoneCount,
     app_tx: AppEventTx,
     // inputs
     input_datetime: Input,
@@ -110,7 +115,7 @@ impl EventState {
             start_time: app_datetime,
             with_decis,
             event_time_format,
-            done_count: None,
+            done_count: DoneCount::default(),
             app_tx,
             input_datetime: Input::default().with_value(input_datetime_value),
             input_datetime_error: None,
@@ -124,10 +129,59 @@ impl EventState {
     // Sets `app_time`
     pub fn set_app_time(&mut self, app_time: AppTime) {
         let app_datetime = OffsetDateTime::from(app_time);
+        // done once by passing `event_time`
+        if self.app_time < self.event_time && self.event_time <= app_datetime {
+            let late = Duration::try_from(app_datetime - self.event_time).unwrap_or_default();
+            self.done_count.start(Mono::now().saturating_sub(late));
+            _ = self.app_tx.send(AppEvent::ClockDone(
+                ClockTypeId::Event,
+                ClockName::from(self.title.clone().unwrap_or_default()),
+                None,
+            ));
+        }
         self.app_time = app_datetime;
+        self.done_count.sync();
+    }
 
-        // Since updating `app_time` is like a `Tick`, we check `done` state here
-        self.check_done();
+    /// Next time the event is reached
+    pub fn next_done(&self, now: Mono) -> Option<Mono> {
+        Duration::try_from(self.event_time - self.app_time)
+            .ok()
+            .filter(|until| !until.is_zero())
+            .map(|until| now + until)
+    }
+
+    /// Next time the display changes. `now` is the time of the last `set_app_time`.
+    pub fn next_change(&self, now: Mono, blink: bool, progress_width: u16) -> Option<Mono> {
+        let unit = if self.with_decis {
+            ONE_DECI_SECOND
+        } else {
+            ONE_SECOND
+        };
+        let until = (self.event_time - self.app_time).whole_nanoseconds();
+        let next_digit = if until > 0 {
+            // falling value changes right after a multiple of `unit`
+            Duration::from_nanos((until % unit.as_nanos() as i128) as u64) + STEP_DELAY
+        } else {
+            until_next_multiple(-until, unit)
+        };
+        let elapsed = self.app_time - self.start_time;
+        let next_progress = progressbar::next_step(
+            elapsed.whole_milliseconds().max(0) as u128,
+            (self.event_time - self.start_time)
+                .whole_milliseconds()
+                .max(0) as u128,
+            progress_width,
+        )
+        .and_then(|step| {
+            Duration::try_from(time::Duration::milliseconds(step as i64) - elapsed).ok()
+        });
+        [Some(next_digit), next_progress]
+            .into_iter()
+            .flatten()
+            .map(|until| now + until)
+            .chain(blink.then(|| self.done_count.next_change()).flatten())
+            .min()
     }
 
     pub fn set_with_decis(&mut self, with_decis: bool) {
@@ -159,30 +213,9 @@ impl EventState {
             &duration,
             clock::format_by_duration(&duration),
             self.with_decis,
-            blink && clock::should_blink(self.done_count),
+            blink && clock::should_blink(self.done_count.get()),
             duration.is_since(),
         )
-    }
-
-    fn check_done(&mut self) {
-        let clock_duration = self.get_duration();
-        if clock_duration.is_since() {
-            let duration: Duration = clock_duration.into();
-            // give some offset to make sure we are around `Duration::ZERO`
-            // Without that we might miss it, because the app runs on its own FPS
-            if duration < Duration::from_millis(100) {
-                // reset `done_count`
-                self.done_count = Some(clock::MAX_DONE_COUNT);
-                // send notification
-                _ = self.app_tx.send(AppEvent::ClockDone(
-                    ClockTypeId::Event,
-                    ClockName::from(self.title.clone().unwrap_or_default()),
-                    None,
-                ));
-            }
-            // count (possible) `done`
-            self.done_count = clock::count_clock_done(self.done_count);
-        }
     }
 
     fn reset_cursor(&mut self) {
@@ -431,7 +464,7 @@ impl StatefulWidget for EventWidget {
 
         // To simulate a blink effect, just use an "empty" symbol (string)
         // It's "empty" all digits and creates an "empty" render area
-        let symbol = if self.blink && clock::should_blink(state.done_count) {
+        let symbol = if self.blink && clock::should_blink(state.done_count.get()) {
             " "
         } else {
             self.style.get_digit_symbol()

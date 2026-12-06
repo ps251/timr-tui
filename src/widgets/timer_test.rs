@@ -1,6 +1,5 @@
 use crate::{
     common::Style,
-    constants::TICK_VALUE_MS,
     duration::{ONE_MINUTE, ONE_SECOND},
     events::TuiEventHandler,
     widgets::{
@@ -32,7 +31,6 @@ fn st_with_args(a: Args) -> TimerState {
         ClockState::<ClockTimer>::new(ClockStateArgs {
             initial_value: Duration::ZERO,
             current_value: a.current_value,
-            tick_value: Duration::from_millis(TICK_VALUE_MS),
             with_decis: a.with_decis,
             app_tx: None,
         }),

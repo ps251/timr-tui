@@ -5,6 +5,7 @@ mod constants;
 mod event;
 mod events;
 mod logging;
+mod mono;
 
 mod args;
 mod duration;

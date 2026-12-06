@@ -1,7 +1,8 @@
+use crate::widgets::clock::STEP_DELAY;
 use clap::ValueEnum;
 use ratatui::symbols::shade;
 use serde::{Deserialize, Serialize};
-use std::fmt;
+use std::{fmt, time::Duration};
 use strum::EnumString;
 use time::{OffsetDateTime, format_description};
 
@@ -169,6 +170,26 @@ impl AppTimeFormat {
             AppTimeFormat::Hh12Mm => AppTimeFormat::HhMmSs,
         }
     }
+
+    /// Smallest unit shown
+    pub fn unit(&self) -> Duration {
+        match self {
+            AppTimeFormat::HhMmSs => Duration::from_secs(1),
+            AppTimeFormat::HhMm | AppTimeFormat::Hh12Mm => Duration::from_secs(60),
+        }
+    }
+}
+
+/// Nanoseconds since the Unix epoch, shifted by the UTC offset of `time`
+pub fn local_nanos(time: OffsetDateTime) -> i128 {
+    time.unix_timestamp_nanos() + i128::from(time.offset().whole_seconds()) * 1_000_000_000
+}
+
+/// Time until rising `nanos` pass the next multiple of `unit`.
+/// Includes `STEP_DELAY` since a system clock and `Mono` might drift.
+pub fn until_next_multiple(nanos: i128, unit: Duration) -> Duration {
+    let unit = unit.as_nanos() as i128;
+    Duration::from_nanos((unit - nanos.rem_euclid(unit)) as u64) + STEP_DELAY
 }
 
 #[derive(Debug, Clone, Copy)]

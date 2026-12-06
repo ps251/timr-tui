@@ -1,6 +1,7 @@
 use crate::{
     common::{AppTime, AppTimeFormat, Style},
     event::Event,
+    events::AppEvent,
     widgets::{
         event::{EventState, EventStateArgs, EventWidget},
         test_utils::{DrawArgs, FIXED_TIME, draw},
@@ -101,4 +102,31 @@ fn test_event_until() {
     });
     let t = terminal(w(), st);
     assert_snapshot!("event_until", t.backend());
+}
+
+#[test]
+fn test_done_once_when_passed() {
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+    let mut st = st_with_args(EventStateArgs {
+        event: Event {
+            date_time: time::PrimitiveDateTime::new(FIXED_TIME.date(), FIXED_TIME.time())
+                + time::Duration::seconds(1),
+            title: None,
+        },
+        app_tx: tx,
+        ..args()
+    });
+    let now = crate::mono::Mono::now();
+    assert_eq!(
+        st.next_done(now),
+        Some(now + std::time::Duration::from_secs(1))
+    );
+    // late wakeup
+    st.set_app_time(AppTime::Utc(FIXED_TIME + time::Duration::seconds(3)));
+    st.set_app_time(AppTime::Utc(FIXED_TIME + time::Duration::seconds(4)));
+    let done = std::iter::from_fn(|| rx.try_recv().ok())
+        .filter(|e| matches!(e, AppEvent::ClockDone(..)))
+        .count();
+    assert_eq!(done, 1);
+    assert_eq!(st.next_done(now), None);
 }

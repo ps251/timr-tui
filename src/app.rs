@@ -1,10 +1,14 @@
 use crate::{
     args::Args,
-    common::{AppEditMode, AppTime, AppTimeFormat, ClockName, ClockTypeId, Content, Style, Toggle},
+    common::{
+        AppEditMode, AppTime, AppTimeFormat, ClockName, ClockTypeId, Content, Style, Toggle,
+        local_nanos, until_next_multiple,
+    },
     config::{DoneCommand, Settings},
-    constants::{TABATA_MAX_ROUNDS, TABATA_PAUSE, TABATA_WORK, TICK_VALUE_MS},
+    constants::{TABATA_MAX_ROUNDS, TABATA_PAUSE, TABATA_WORK},
     event::Event,
     events::{self, TuiEventHandler},
+    mono::Mono,
     storage::AppStorage,
     terminal::Terminal,
     widgets::{
@@ -81,6 +85,8 @@ pub struct App {
     #[cfg(feature = "sound")]
     sound: Option<Sound>,
     app_time: AppTime,
+    /// Time of the last `sync`
+    synced_at: Mono,
     app_time_format: AppTimeFormat,
     countdown: CountdownState,
     timer: TimerState,
@@ -328,6 +334,7 @@ impl App {
             sound,
             content,
             app_time,
+            synced_at: Mono::now(),
             app_time_format,
             style,
             with_decis,
@@ -351,7 +358,6 @@ impl App {
                 ClockState::<clock::Timer>::new(ClockStateArgs {
                     initial_value: Duration::ZERO,
                     current_value: current_value_timer,
-                    tick_value: Duration::from_millis(TICK_VALUE_MS),
                     with_decis,
                     app_tx: Some(app_tx.clone()),
                 })
@@ -494,12 +500,7 @@ impl App {
             }
             let previous =
                 matches!(event, events::TuiEvent::Tick).then(|| app.timed_display(width));
-            if previous.is_some() {
-                app.app_time = AppTime::new();
-                app.countdown.set_app_time(app.app_time);
-                app.local_time.set_app_time(app.app_time);
-                app.event.set_app_time(app.app_time);
-            }
+            app.sync();
 
             // Pipe events into subviews and handle only 'unhandled' events afterwards
             let unhandled = match app.content {
@@ -518,9 +519,12 @@ impl App {
                 events::TuiEvent::Tick => {
                     previous.is_some_and(|view| view != app.timed_display(width))
                 }
-                events::TuiEvent::Crossterm(
-                    CrosstermEvent::Key(_) | CrosstermEvent::Resize(_, _),
-                ) => true,
+                events::TuiEvent::Crossterm(CrosstermEvent::Key(_)) => {
+                    // update values depending on changes by keys (e.g. finish time)
+                    app.sync();
+                    true
+                }
+                events::TuiEvent::Crossterm(CrosstermEvent::Resize(_, _)) => true,
                 _ => false,
             }
         };
@@ -584,20 +588,15 @@ impl App {
             Ok(trigger_redraw)
         };
 
+        self.sync();
         self.draw(terminal)?;
         while self.is_running() {
-            if let Some(event) = events.next().await {
+            let width = terminal.get_frame().area().width;
+            let wakeup = self.next_wakeup(width);
+            if let Some(event) = events.next(wakeup).await {
                 match event {
                     events::Event::Terminal(e) => {
-                        let tick = matches!(e, events::TuiEvent::Tick);
-                        let area = terminal.get_frame().area();
-                        // Some terminals resize without delivering an input event.
-                        if handle_tui_events(&mut self, e, area.width)
-                            || (tick
-                                && terminal.size().is_ok_and(|size| {
-                                    size.width != area.width || size.height != area.height
-                                }))
-                        {
+                        if handle_tui_events(&mut self, e, width) {
                             self.draw(terminal)?;
                         }
                     }
@@ -609,7 +608,72 @@ impl App {
                 };
             }
         }
+        self.sync();
         Ok(self)
+    }
+
+    /// Updates all clocks and the local time
+    fn sync(&mut self) {
+        self.app_time = AppTime::new();
+        self.synced_at = Mono::now();
+        self.countdown.sync(self.app_time);
+        self.timer.sync();
+        self.pomodoro.sync();
+        self.event.set_app_time(self.app_time);
+        self.local_time.set_app_time(self.app_time);
+    }
+
+    /// Next time to `sync`: when a clock is done (in any `Content`)
+    /// or the shown content changes. `None` for a static display.
+    fn next_wakeup(&self, width: u16) -> Option<Mono> {
+        let now = self.synced_at;
+        let blink = self.blink == Toggle::On;
+        let until_local_time_step = |format: AppTimeFormat| {
+            now + until_next_multiple(local_nanos(self.app_time.into()), format.unit())
+        };
+        let background = [
+            self.countdown.get_clock().deadline(),
+            self.timer.get_clock().deadline(),
+            self.pomodoro.get_clock().deadline(),
+            self.pomodoro.next_auto_switch(),
+            self.event.next_done(now),
+        ];
+        let content = match self.content {
+            Content::Countdown => self.countdown.next_change(now, blink, width),
+            Content::Timer => {
+                let clock = self.timer.get_clock();
+                [
+                    clock.next_step(),
+                    blink.then(|| clock.next_done_count_change()).flatten(),
+                ]
+                .into_iter()
+                .flatten()
+                .min()
+            }
+            Content::Pomodoro => {
+                let clock = self.pomodoro.get_clock();
+                [
+                    clock.next_step(),
+                    clock.next_progress_step(width),
+                    blink.then(|| clock.next_done_count_change()).flatten(),
+                ]
+                .into_iter()
+                .flatten()
+                .min()
+            }
+            Content::Event => self.event.next_change(now, blink, width),
+            Content::LocalTime => Some(until_local_time_step(self.app_time_format)),
+        };
+        let footer = self
+            .footer
+            .app_time_format()
+            .filter(|_| self.content != Content::LocalTime)
+            .map(until_local_time_step);
+        background
+            .into_iter()
+            .chain([content, footer])
+            .flatten()
+            .min()
     }
 
     fn is_running(&self) -> bool {

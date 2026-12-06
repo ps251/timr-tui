@@ -30,16 +30,16 @@ impl TimerState {
     pub fn get_clock(&self) -> &ClockState<clock::Timer> {
         &self.clock
     }
+
+    pub fn sync(&mut self) {
+        self.clock.sync();
+    }
 }
 
 impl TuiEventHandler for TimerState {
     fn update(&mut self, event: TuiEvent) -> Option<TuiEvent> {
         let edit_mode = self.clock.is_edit_mode();
         match event {
-            TuiEvent::Tick => {
-                self.clock.tick();
-                self.clock.update_done_count();
-            }
             // EDIT mode
             TuiEvent::Crossterm(CrosstermEvent::Key(key)) if edit_mode => match key.code {
                 // Skip changes

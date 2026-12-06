@@ -2,7 +2,7 @@ use crate::{
     common::Style,
     constants::{TABATA_MAX_ROUNDS, TABATA_PAUSE, TABATA_WORK},
     duration::{ONE_MINUTE, ONE_SECOND},
-    events::{TuiEvent, TuiEventHandler},
+    events::TuiEventHandler,
     widgets::{
         pomodoro::{Mode, PauseDuration, PomodoroState, PomodoroStateArgs, PomodoroWidget},
         test_utils::{DrawArgs, Key, draw},
@@ -129,7 +129,7 @@ fn test_work_done() {
         ..args()
     });
     st.update(Key::StartStop.into());
-    st.update(TuiEvent::Tick);
+    st.sync();
     let t = terminal(w(), st);
     assert_snapshot!("work_done", t.backend());
 }
@@ -184,4 +184,23 @@ fn test_tabata_pause() {
     assert!(st.is_tabata());
     let t = terminal(w(), st);
     assert_snapshot!("tabata_pause", t.backend());
+}
+
+#[test]
+fn test_auto_switch_after_done() {
+    let mut st = st_with_args(PomodoroStateArgs {
+        initial_value_work: ONE_SECOND,
+        current_value_work: ONE_SECOND,
+        auto_switch: true,
+        ..args()
+    });
+    st.update(Key::StartStop.into());
+    crate::mono::advance(ONE_SECOND);
+    st.sync();
+    assert!(st.get_clock_work().is_done());
+    let switch = st.next_auto_switch().unwrap();
+    crate::mono::advance(switch.since(crate::mono::Mono::now()));
+    st.sync();
+    assert_eq!(st.get_mode(), &Mode::Pause);
+    assert!(st.get_clock().is_running());
 }

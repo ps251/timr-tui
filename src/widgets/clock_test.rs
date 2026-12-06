@@ -4,6 +4,8 @@ use crate::{
         DurationEx, MAX_DURATION, ONE_DAY, ONE_DECI_SECOND, ONE_HOUR, ONE_MINUTE, ONE_SECOND,
         ONE_YEAR,
     },
+    events::{AppEvent, AppEventRx},
+    mono::{self, Mono},
     widgets::clock::*,
 };
 use std::time::Duration;
@@ -12,7 +14,6 @@ fn default_args() -> ClockStateArgs {
     ClockStateArgs {
         initial_value: ONE_HOUR,
         current_value: ONE_HOUR,
-        tick_value: ONE_DECI_SECOND,
         with_decis: false,
         app_tx: None,
     }
@@ -33,7 +34,6 @@ fn test_get_format_seconds() {
     let mut c = ClockState::<Timer>::new(ClockStateArgs {
         initial_value: ONE_SECOND * 5,
         current_value: ONE_SECOND * 5,
-        tick_value: ONE_DECI_SECOND,
         with_decis: false,
         app_tx: None,
     });
@@ -49,7 +49,6 @@ fn test_get_format_minutes() {
     let mut c = ClockState::<Timer>::new(ClockStateArgs {
         initial_value: ONE_MINUTE,
         current_value: ONE_MINUTE,
-        tick_value: ONE_DECI_SECOND,
         with_decis: false,
         app_tx: None,
     });
@@ -65,7 +64,6 @@ fn test_get_format_hours() {
     let mut c = ClockState::<Timer>::new(ClockStateArgs {
         initial_value: ONE_HOUR,
         current_value: ONE_HOUR,
-        tick_value: ONE_DECI_SECOND,
         with_decis: false,
         app_tx: None,
     });
@@ -323,7 +321,6 @@ fn test_default_edit_mode_mmss() {
     let mut c = ClockState::<Timer>::new(ClockStateArgs {
         initial_value: ONE_MINUTE,
         current_value: ONE_MINUTE,
-        tick_value: ONE_DECI_SECOND,
         with_decis: true,
         app_tx: None,
     });
@@ -337,7 +334,6 @@ fn test_default_edit_mode_ss() {
     let mut c = ClockState::<Timer>::new(ClockStateArgs {
         initial_value: ONE_SECOND,
         current_value: ONE_SECOND,
-        tick_value: ONE_DECI_SECOND,
         with_decis: true,
         app_tx: None,
     });
@@ -351,7 +347,6 @@ fn test_edit_up_stays_in_seconds() {
     let mut c = ClockState::<Timer>::new(ClockStateArgs {
         initial_value: ONE_MINUTE - ONE_SECOND,
         current_value: ONE_MINUTE - ONE_SECOND,
-        tick_value: ONE_DECI_SECOND,
         with_decis: false,
         app_tx: None,
     });
@@ -368,7 +363,6 @@ fn test_edit_up_stays_in_minutes() {
     let mut c = ClockState::<Timer>::new(ClockStateArgs {
         initial_value: ONE_HOUR - ONE_SECOND,
         current_value: ONE_HOUR - ONE_SECOND,
-        tick_value: ONE_DECI_SECOND,
         with_decis: false,
         app_tx: None,
     });
@@ -385,7 +379,6 @@ fn test_edit_up_stays_in_hours() {
     let mut c = ClockState::<Timer>::new(ClockStateArgs {
         initial_value: ONE_DAY - ONE_SECOND,
         current_value: ONE_DAY - ONE_SECOND,
-        tick_value: ONE_DECI_SECOND,
         with_decis: false,
         app_tx: None,
     });
@@ -403,7 +396,6 @@ fn test_edit_up_stays_in_days() {
     let mut c = ClockState::<Timer>::new(ClockStateArgs {
         initial_value: ONE_YEAR - ONE_DAY,
         current_value: ONE_YEAR - ONE_DAY,
-        tick_value: ONE_DECI_SECOND,
         with_decis: false,
         app_tx: None,
     });
@@ -422,7 +414,6 @@ fn test_edit_up_overflow_protection() {
     let mut c = ClockState::<Timer>::new(ClockStateArgs {
         initial_value: MAX_DURATION.saturating_sub(ONE_SECOND),
         current_value: MAX_DURATION.saturating_sub(ONE_SECOND),
-        tick_value: ONE_DECI_SECOND,
         with_decis: false,
         app_tx: None,
     });
@@ -454,7 +445,6 @@ fn test_edit_down_years_to_days() {
     let mut c = ClockState::<Timer>::new(ClockStateArgs {
         initial_value: ONE_YEAR + ONE_DAY,
         current_value: ONE_YEAR + ONE_DAY,
-        tick_value: ONE_DECI_SECOND,
         with_decis: false,
         app_tx: None,
     });
@@ -473,7 +463,6 @@ fn test_edit_down_days_to_hours() {
     let mut c = ClockState::<Timer>::new(ClockStateArgs {
         initial_value: ONE_DAY + ONE_HOUR,
         current_value: ONE_DAY + ONE_HOUR,
-        tick_value: ONE_DECI_SECOND,
         with_decis: false,
         app_tx: None,
     });
@@ -491,7 +480,6 @@ fn test_edit_down_hours_to_minutes() {
     let mut c = ClockState::<Timer>::new(ClockStateArgs {
         initial_value: ONE_HOUR + ONE_MINUTE,
         current_value: ONE_HOUR + ONE_MINUTE,
-        tick_value: ONE_DECI_SECOND,
         with_decis: false,
         app_tx: None,
     });
@@ -508,7 +496,6 @@ fn test_edit_down_minutes_to_seconds() {
     let mut c = ClockState::<Timer>::new(ClockStateArgs {
         initial_value: ONE_MINUTE,
         current_value: ONE_MINUTE,
-        tick_value: ONE_DECI_SECOND,
         with_decis: false,
         app_tx: None,
     });
@@ -524,7 +511,6 @@ fn test_edit_next_ydddhhmmssd() {
     let mut c = ClockState::<Timer>::new(ClockStateArgs {
         initial_value: ONE_YEAR,
         current_value: ONE_YEAR,
-        tick_value: ONE_DECI_SECOND,
         with_decis: true,
         app_tx: None,
     });
@@ -550,7 +536,6 @@ fn test_edit_hours_in_dhhmmss_format() {
     let mut c = ClockState::<Timer>::new(ClockStateArgs {
         initial_value: ONE_DAY + ONE_HOUR,
         current_value: ONE_DAY + ONE_HOUR,
-        tick_value: ONE_DECI_SECOND,
         with_decis: false,
         app_tx: None,
     });
@@ -573,7 +558,6 @@ fn test_edit_next_ydddhhmmss() {
     let mut c = ClockState::<Timer>::new(ClockStateArgs {
         initial_value: ONE_YEAR,
         current_value: ONE_YEAR,
-        tick_value: ONE_DECI_SECOND,
         with_decis: false,
         app_tx: None,
     });
@@ -597,7 +581,6 @@ fn test_edit_next_dhhmmssd() {
     let mut c = ClockState::<Timer>::new(ClockStateArgs {
         initial_value: ONE_DAY,
         current_value: ONE_DAY,
-        tick_value: ONE_DECI_SECOND,
         with_decis: true,
         app_tx: None,
     });
@@ -623,7 +606,6 @@ fn test_edit_next_hhmmssd() {
     let mut c = ClockState::<Timer>::new(ClockStateArgs {
         initial_value: ONE_HOUR,
         current_value: ONE_HOUR,
-        tick_value: ONE_DECI_SECOND,
         with_decis: true,
         app_tx: None,
     });
@@ -649,7 +631,6 @@ fn test_edit_next_hhmmss() {
     let mut c = ClockState::<Timer>::new(ClockStateArgs {
         initial_value: ONE_HOUR,
         current_value: ONE_HOUR,
-        tick_value: ONE_DECI_SECOND,
         with_decis: false,
         app_tx: None,
     });
@@ -673,7 +654,6 @@ fn test_edit_next_mmssd() {
     let mut c = ClockState::<Timer>::new(ClockStateArgs {
         initial_value: ONE_MINUTE,
         current_value: ONE_MINUTE,
-        tick_value: ONE_DECI_SECOND,
         with_decis: true,
         app_tx: None,
     });
@@ -693,7 +673,6 @@ fn test_edit_next_mmss() {
     let mut c = ClockState::<Timer>::new(ClockStateArgs {
         initial_value: ONE_MINUTE,
         current_value: ONE_MINUTE,
-        tick_value: ONE_DECI_SECOND,
         with_decis: false,
         app_tx: None,
     });
@@ -711,7 +690,6 @@ fn test_edit_next_ssd() {
     let mut c = ClockState::<Timer>::new(ClockStateArgs {
         initial_value: ONE_SECOND * 3,
         current_value: ONE_SECOND * 3,
-        tick_value: ONE_DECI_SECOND,
         with_decis: true,
         app_tx: None,
     });
@@ -727,7 +705,6 @@ fn test_edit_next_sd() {
     let mut c = ClockState::<Timer>::new(ClockStateArgs {
         initial_value: ONE_SECOND,
         current_value: ONE_SECOND,
-        tick_value: ONE_DECI_SECOND,
         with_decis: true,
         app_tx: None,
     });
@@ -746,7 +723,6 @@ fn test_edit_next_ss() {
     let mut c = ClockState::<Timer>::new(ClockStateArgs {
         initial_value: ONE_SECOND * 3,
         current_value: ONE_SECOND * 3,
-        tick_value: ONE_DECI_SECOND,
         with_decis: false,
         app_tx: None,
     });
@@ -762,7 +738,6 @@ fn test_edit_next_s() {
     let mut c = ClockState::<Timer>::new(ClockStateArgs {
         initial_value: ONE_SECOND,
         current_value: ONE_SECOND,
-        tick_value: ONE_DECI_SECOND,
         with_decis: false,
         app_tx: None,
     });
@@ -779,7 +754,6 @@ fn test_edit_prev_ydddhhmmssd() {
     let mut c = ClockState::<Timer>::new(ClockStateArgs {
         initial_value: ONE_YEAR,
         current_value: ONE_YEAR,
-        tick_value: ONE_DECI_SECOND,
         with_decis: true,
         app_tx: None,
     });
@@ -806,7 +780,6 @@ fn test_edit_prev_ydddhhmmss() {
     let mut c = ClockState::<Timer>::new(ClockStateArgs {
         initial_value: ONE_YEAR,
         current_value: ONE_YEAR,
-        tick_value: ONE_DECI_SECOND,
         with_decis: false,
         app_tx: None,
     });
@@ -831,7 +804,6 @@ fn test_edit_prev_dhhmmssd() {
     let mut c = ClockState::<Timer>::new(ClockStateArgs {
         initial_value: ONE_DAY,
         current_value: ONE_DAY,
-        tick_value: ONE_DECI_SECOND,
         with_decis: true,
         app_tx: None,
     });
@@ -856,7 +828,6 @@ fn test_edit_prev_hhmmssd() {
     let mut c = ClockState::<Timer>::new(ClockStateArgs {
         initial_value: ONE_HOUR,
         current_value: ONE_HOUR,
-        tick_value: ONE_DECI_SECOND,
         with_decis: true,
         app_tx: None,
     });
@@ -877,7 +848,6 @@ fn test_edit_prev_hhmmss() {
     let mut c = ClockState::<Timer>::new(ClockStateArgs {
         initial_value: ONE_HOUR,
         current_value: ONE_HOUR,
-        tick_value: ONE_DECI_SECOND,
         with_decis: false,
         app_tx: None,
     });
@@ -896,7 +866,6 @@ fn test_edit_prev_mmssd() {
     let mut c = ClockState::<Timer>::new(ClockStateArgs {
         initial_value: ONE_MINUTE,
         current_value: ONE_MINUTE,
-        tick_value: ONE_DECI_SECOND,
         with_decis: true,
         app_tx: None,
     });
@@ -917,7 +886,6 @@ fn test_edit_prev_mmss() {
     let mut c = ClockState::<Timer>::new(ClockStateArgs {
         initial_value: ONE_MINUTE,
         current_value: ONE_MINUTE,
-        tick_value: ONE_DECI_SECOND,
         with_decis: false,
         app_tx: None,
     });
@@ -936,7 +904,6 @@ fn test_edit_prev_ssd() {
     let mut c = ClockState::<Timer>::new(ClockStateArgs {
         initial_value: ONE_SECOND,
         current_value: ONE_SECOND,
-        tick_value: ONE_DECI_SECOND,
         with_decis: true,
         app_tx: None,
     });
@@ -955,7 +922,6 @@ fn test_edit_prev_sd() {
     let mut c = ClockState::<Timer>::new(ClockStateArgs {
         initial_value: ONE_SECOND,
         current_value: ONE_SECOND,
-        tick_value: ONE_DECI_SECOND,
         with_decis: true,
         app_tx: None,
     });
@@ -974,7 +940,6 @@ fn test_edit_prev_ss() {
     let mut c = ClockState::<Timer>::new(ClockStateArgs {
         initial_value: ONE_SECOND,
         current_value: ONE_SECOND,
-        tick_value: ONE_DECI_SECOND,
         with_decis: false,
         app_tx: None,
     });
@@ -991,7 +956,6 @@ fn test_edit_prev_s() {
     let mut c = ClockState::<Timer>::new(ClockStateArgs {
         initial_value: ONE_SECOND,
         current_value: ONE_SECOND,
-        tick_value: ONE_DECI_SECOND,
         with_decis: false,
         app_tx: None,
     });
@@ -1008,7 +972,6 @@ fn test_edit_up_ss() {
     let mut c = ClockState::<Timer>::new(ClockStateArgs {
         initial_value: Duration::ZERO,
         current_value: Duration::ZERO,
-        tick_value: ONE_DECI_SECOND,
         with_decis: true,
         app_tx: None,
     });
@@ -1025,7 +988,6 @@ fn test_edit_up_mmss() {
     let mut c = ClockState::<Timer>::new(ClockStateArgs {
         initial_value: Duration::ZERO,
         current_value: Duration::from_secs(60),
-        tick_value: ONE_DECI_SECOND,
         with_decis: true,
         app_tx: None,
     });
@@ -1045,7 +1007,6 @@ fn test_edit_up_hhmmss() {
     let mut c = ClockState::<Timer>::new(ClockStateArgs {
         initial_value: Duration::ZERO,
         current_value: Duration::from_secs(3600),
-        tick_value: ONE_DECI_SECOND,
         with_decis: true,
         app_tx: None,
     });
@@ -1067,7 +1028,6 @@ fn test_edit_down_ss() {
     let mut c = ClockState::<Timer>::new(ClockStateArgs {
         initial_value: Duration::ZERO,
         current_value: ONE_SECOND,
-        tick_value: ONE_DECI_SECOND,
         with_decis: true,
         app_tx: None,
     });
@@ -1088,7 +1048,6 @@ fn test_edit_down_mmss() {
     let mut c = ClockState::<Timer>::new(ClockStateArgs {
         initial_value: Duration::ZERO,
         current_value: Duration::from_secs(120),
-        tick_value: ONE_DECI_SECOND,
         with_decis: true,
         app_tx: None,
     });
@@ -1111,7 +1070,6 @@ fn test_edit_down_hhmmss() {
     let mut c = ClockState::<Timer>::new(ClockStateArgs {
         initial_value: Duration::ZERO,
         current_value: Duration::from_secs(3600),
-        tick_value: ONE_DECI_SECOND,
         with_decis: true,
         app_tx: None,
     });
@@ -1123,4 +1081,166 @@ fn test_edit_down_hhmmss() {
     // +1h
     c.edit_down();
     assert_eq!(Duration::from(*c.get_current_value()), Duration::ZERO);
+}
+
+fn countdown(value: Duration, with_decis: bool) -> (ClockState<Countdown>, AppEventRx) {
+    let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
+    let c = ClockState::<Countdown>::new(ClockStateArgs {
+        initial_value: value,
+        current_value: value,
+        with_decis,
+        app_tx: Some(tx),
+    });
+    (c, rx)
+}
+
+fn count_done(rx: &mut AppEventRx) -> usize {
+    std::iter::from_fn(|| rx.try_recv().ok())
+        .filter(|e| matches!(e, AppEvent::ClockDone(..)))
+        .count()
+}
+
+#[test]
+fn test_countdown_by_deadline() {
+    let (mut c, mut rx) = countdown(ONE_SECOND * 10, false);
+    let start = Mono::now();
+    c.run();
+    assert_eq!(c.deadline(), Some(start + ONE_SECOND * 10));
+    mono::advance(Duration::from_millis(3_250));
+    c.sync();
+    assert_eq!(
+        Duration::from(*c.get_current_value()),
+        Duration::from_millis(6_750)
+    );
+    // pause: no deadline, value is kept
+    c.toggle_pause();
+    assert_eq!(c.deadline(), None);
+    assert_eq!(c.next_step(), None);
+    mono::advance(ONE_MINUTE);
+    c.sync();
+    assert_eq!(
+        Duration::from(*c.get_current_value()),
+        Duration::from_millis(6_750)
+    );
+    // resume
+    c.toggle_pause();
+    let resumed = Mono::now();
+    assert_eq!(c.deadline(), Some(resumed + Duration::from_millis(6_750)));
+    mono::advance(Duration::from_millis(6_750));
+    c.sync();
+    assert!(c.is_done());
+    assert_eq!(c.done_at(), Some(resumed + Duration::from_millis(6_750)));
+    assert_eq!(count_done(&mut rx), 1);
+    // done only once
+    mono::advance(ONE_SECOND);
+    c.sync();
+    c.toggle_pause();
+    assert_eq!(count_done(&mut rx), 0);
+}
+
+#[test]
+fn test_countdown_late_wakeup() {
+    let (mut c, mut rx) = countdown(ONE_SECOND, false);
+    let start = Mono::now();
+    c.run();
+    // e.g. after suspend
+    mono::advance(ONE_HOUR);
+    c.sync();
+    assert!(c.is_done());
+    assert_eq!(c.done_at(), Some(start + ONE_SECOND));
+    assert_eq!(count_done(&mut rx), 1);
+    // too late to blink
+    assert!(c.is_done_counted());
+    assert_eq!(c.next_done_count_change(), None);
+}
+
+#[test]
+fn test_countdown_next_step() {
+    let (mut c, _rx) = countdown(ONE_SECOND * 10, false);
+    let start = Mono::now();
+    c.run();
+    // `10` changes to `9` right after start
+    assert_eq!(c.next_step(), Some(start + STEP_DELAY));
+    mono::advance(STEP_DELAY);
+    c.sync();
+    assert_eq!(c.next_step(), Some(start + ONE_SECOND + STEP_DELAY));
+    c.with_decis = true;
+    assert_eq!(c.next_step(), Some(start + ONE_DECI_SECOND + STEP_DELAY));
+    // last step is done
+    mono::advance(Duration::from_millis(9_500));
+    c.sync();
+    c.with_decis = false;
+    assert_eq!(c.next_step(), Some(start + ONE_SECOND * 10));
+}
+
+#[test]
+fn test_countdown_next_progress_step() {
+    let (mut c, _rx) = countdown(ONE_MINUTE, false);
+    assert_eq!(c.next_progress_step(200), None);
+    let start = Mono::now();
+    c.run();
+    // 1% of a minute
+    assert_eq!(
+        c.next_progress_step(200),
+        Some(start + Duration::from_millis(600))
+    );
+    mono::advance(Duration::from_millis(700));
+    c.sync();
+    assert_eq!(
+        c.next_progress_step(200),
+        Some(start + Duration::from_millis(1_200))
+    );
+}
+
+#[test]
+fn test_edit_stops_running() {
+    let (mut c, _rx) = countdown(ONE_MINUTE, false);
+    c.run();
+    mono::advance(ONE_SECOND);
+    c.toggle_edit();
+    assert_eq!(c.deadline(), None);
+    mono::advance(ONE_MINUTE);
+    c.toggle_edit();
+    let now = Mono::now();
+    assert!(c.is_running());
+    assert_eq!(c.deadline(), Some(now + (ONE_MINUTE - ONE_SECOND)));
+}
+
+#[test]
+fn test_timer_next_step() {
+    let mut c = ClockState::<Timer>::new(ClockStateArgs {
+        initial_value: Duration::ZERO,
+        current_value: Duration::ZERO,
+        with_decis: false,
+        app_tx: None,
+    });
+    let start = Mono::now();
+    c.run();
+    assert_eq!(c.next_step(), Some(start + ONE_SECOND));
+    mono::advance(Duration::from_millis(1_250));
+    c.sync();
+    assert_eq!(
+        Duration::from(*c.get_current_value()),
+        Duration::from_millis(1_250)
+    );
+    assert_eq!(c.next_step(), Some(start + ONE_SECOND * 2));
+}
+
+#[test]
+fn test_done_count_blinking() {
+    let (mut c, _rx) = countdown(ONE_SECOND, false);
+    let start = Mono::now();
+    c.run();
+    mono::advance(ONE_SECOND);
+    c.sync();
+    let done = start + ONE_SECOND;
+    let mut changes = vec![];
+    while let Some(next) = c.next_done_count_change() {
+        changes.push(next.since(done).as_millis());
+        mono::advance(next.since(Mono::now()));
+        c.sync();
+    }
+    // blink phases + end of counting
+    assert_eq!(changes, [100, 500, 900, 1_300, 1_700, 2_100]);
+    assert!(c.is_done_counted());
 }
