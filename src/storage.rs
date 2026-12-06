@@ -51,6 +51,7 @@ pub struct AppStorage {
     pub with_decis: bool,
     pub pomodoro_mode: PomodoroMode,
     pub pomodoro_count: u64,
+    #[serde(default)]
     pub pomodoro_auto_switch: bool,
     #[serde(default)]
     pub pomodoro_max_rounds: Option<u64>,
@@ -156,5 +157,19 @@ mod tests {
         json.as_object_mut().unwrap().remove("sound");
         let stg: AppStorage = serde_json::from_value(json).unwrap();
         assert_eq!(stg.sound, Toggle::On);
+    }
+
+    #[test]
+    fn older_settings_keep_their_countdown_without_auto_switch() {
+        let countdown = Duration::from_secs(123);
+        let mut json = serde_json::to_value(AppStorage {
+            inital_value_countdown: countdown,
+            ..AppStorage::default()
+        })
+        .unwrap();
+        json.as_object_mut().unwrap().remove("pomodoro_auto_switch");
+        let storage: AppStorage = serde_json::from_value(json).unwrap();
+        assert_eq!(storage.inital_value_countdown, countdown);
+        assert!(!storage.pomodoro_auto_switch);
     }
 }
