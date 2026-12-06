@@ -84,3 +84,15 @@ fn open_sink() -> Result<MixerDeviceSink, SoundError> {
     sink.log_on_drop(false);
     Ok(sink)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn decodes_pcm_wav() {
+        let wav = b"RIFF\x26\x00\x00\x00WAVEfmt \x10\x00\x00\x00\x01\x00\x01\x00\x40\x1f\x00\x00\x80\x3e\x00\x00\x02\x00\x10\x00data\x02\x00\x00\x00\x00\x40";
+        let mut decoder = Decoder::try_from(Cursor::new(wav)).unwrap();
+        assert!(decoder.next().is_some_and(|sample| sample > 0.0));
+    }
+}
