@@ -22,6 +22,12 @@ pub struct Args {
     )]
     pub countdown: Option<Duration>,
 
+    #[arg(
+        long,
+        help = "Reminder text for a desktop notification when the countdown is done. Shown even if notifications are disabled."
+    )]
+    pub reminder: Option<String>,
+
     #[arg(long, short, value_parser = duration::parse_duration,
         help = "Work time to count down from. Formats: 'ss', 'mm:ss', 'hh:mm:ss'"
     )]
@@ -174,6 +180,13 @@ mod tests {
     #[test]
     fn pause_parser_invalid() {
         assert!(pause_duration_parser("invalid-duration").is_err());
+    }
+
+    #[test]
+    fn reminder_keeps_text() {
+        let text = "Tee abgießen: \"grün\" & $HOME!";
+        let args = Args::try_parse_from(["timr-tui", "-c", "5:00", "--reminder", text]).unwrap();
+        assert_eq!(args.reminder.as_deref(), Some(text));
     }
 }
 

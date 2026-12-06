@@ -47,6 +47,7 @@ impl Content {
 #[derive(Clone, Debug)]
 pub enum ClockTypeId {
     Countdown,
+    Pomodoro,
     Timer,
     Event,
 }

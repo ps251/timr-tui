@@ -24,6 +24,8 @@ fn test_type_id() {
     assert!(matches!(c.get_type_id(), ClockTypeId::Timer));
     let c = ClockState::<Countdown>::new(default_args());
     assert!(matches!(c.get_type_id(), ClockTypeId::Countdown));
+    let c = c.with_type_id(ClockTypeId::Pomodoro);
+    assert!(matches!(c.get_type_id(), ClockTypeId::Pomodoro));
 }
 
 #[test]

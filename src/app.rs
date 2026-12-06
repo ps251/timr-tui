@@ -67,6 +67,7 @@ pub struct App {
     content: Content,
     mode: Mode,
     notification: Toggle,
+    countdown_reminder: Option<String>,
     blink: Toggle,
     sound_toggle: Toggle,
     #[cfg(feature = "sound")]
@@ -89,6 +90,7 @@ pub struct AppArgs {
     pub style: Style,
     pub with_decis: bool,
     pub notification: Toggle,
+    pub countdown_reminder: Option<String>,
     pub blink: Toggle,
     pub sound_toggle: Toggle,
     pub show_menu: bool,
@@ -155,7 +157,7 @@ impl From<FromAppArgs> for App {
                 None => {
                     if work_from_args.is_some() || is_pause_from_args {
                         Content::Pomodoro
-                    } else if args.countdown.is_some() {
+                    } else if args.countdown.is_some() || args.reminder.is_some() {
                         Content::Countdown
                     } else if args.event.is_some() {
                         Content::Event
@@ -189,6 +191,7 @@ impl From<FromAppArgs> for App {
             },
             current_value_timer: stg.current_value_timer,
             event: args.event.unwrap_or(stg.event),
+            countdown_reminder: args.reminder,
             app_tx,
             #[cfg(feature = "sound")]
             sound_toggle: args.sound.as_ref().map_or(stg.sound, SoundArg::toggle),
@@ -203,6 +206,21 @@ impl From<FromAppArgs> for App {
             footer_toggle_app_time: stg.footer_app_time,
         })
     }
+}
+
+/// Escapes `text` if the notification server renders markup in bodies
+fn notification_body(text: &str) -> String {
+    #[cfg(all(unix, not(target_os = "macos")))]
+    if notify_rust::get_capabilities().is_ok_and(|caps| caps.iter().any(|c| c == "body-markup")) {
+        return escape_markup(text);
+    }
+    text.to_owned()
+}
+
+fn escape_markup(text: &str) -> String {
+    text.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
 }
 
 impl App {
@@ -228,6 +246,7 @@ impl App {
             pomodoro_max_rounds,
             event,
             notification,
+            countdown_reminder,
             blink,
             sound_toggle,
             app_tx,
@@ -243,6 +262,7 @@ impl App {
         Self {
             mode: Mode::Running,
             notification,
+            countdown_reminder,
             blink,
             sound_toggle,
             #[cfg(feature = "sound")]
@@ -445,7 +465,11 @@ impl App {
                 events::AppEvent::ClockDone(type_id, name, description) => {
                     debug!("AppEvent::ClockDone");
 
-                    if app.notification == Toggle::On {
+                    let reminder = match type_id {
+                        ClockTypeId::Countdown => app.countdown_reminder.as_deref(),
+                        _ => None,
+                    };
+                    if app.notification == Toggle::On || reminder.is_some() {
                         let msg = match type_id {
                             ClockTypeId::Timer => {
                                 format!("{name} stopped by reaching its maximum value.")
@@ -455,11 +479,12 @@ impl App {
                                 None => format!("{name} done!"),
                             },
                         };
-                        // notification
-                        let result = notify_rust::Notification::new()
-                            .summary(&msg.to_uppercase())
-                            .show();
-                        if let Err(err) = result {
+                        let mut notification = notify_rust::Notification::new();
+                        notification.summary(&msg.to_uppercase());
+                        if let Some(reminder) = reminder {
+                            notification.body(&notification_body(reminder));
+                        }
+                        if let Err(err) = notification.show() {
                             error!("on_done {name} error: {err}");
                         }
                     };
@@ -723,5 +748,18 @@ impl StatefulWidget for AppWidget {
             sound: None,
         }
         .render(v2, buf, &mut state.footer);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::escape_markup;
+
+    #[test]
+    fn escape_markup_keeps_text() {
+        assert_eq!(
+            escape_markup(r#"Tee & <Milch> "grün" $HOME"#),
+            r#"Tee &amp; &lt;Milch&gt; "grün" $HOME"#
+        );
     }
 }

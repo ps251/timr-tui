@@ -245,6 +245,11 @@ impl<T> ClockState<T> {
         )
     }
 
+    pub fn with_type_id(mut self, type_id: ClockTypeId) -> Self {
+        self.type_id = type_id;
+        self
+    }
+
     pub fn with_name(mut self, name: ClockName) -> Self {
         self.name = Some(name);
         self

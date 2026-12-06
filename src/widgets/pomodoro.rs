@@ -1,5 +1,5 @@
 use crate::{
-    common::{ClockDescription, ClockName, Style},
+    common::{ClockDescription, ClockName, ClockTypeId, Style},
     constants::{TABATA_MAX_ROUNDS, TABATA_PAUSE, TABATA_WORK, TICK_VALUE_MS},
     events::{AppEventTx, TuiEvent, TuiEventHandler},
     widgets::clock::{ClockState, ClockStateArgs, ClockWidget, Countdown},
@@ -123,14 +123,16 @@ impl PomodoroState {
                     tick_value: Duration::from_millis(TICK_VALUE_MS),
                     with_decis,
                     app_tx: Some(app_tx.clone()),
-                }),
+                })
+                .with_type_id(ClockTypeId::Pomodoro),
                 pause: ClockState::<Countdown>::new(ClockStateArgs {
                     initial_value: pause_duration.for_round(round),
                     current_value: current_value_pause,
                     tick_value: Duration::from_millis(TICK_VALUE_MS),
                     with_decis,
                     app_tx: Some(app_tx),
-                }),
+                })
+                .with_type_id(ClockTypeId::Pomodoro),
             },
             round,
             pause_duration,
